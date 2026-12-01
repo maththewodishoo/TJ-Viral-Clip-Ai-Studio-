@@ -541,7 +541,7 @@ export default function Analyser() {
                 if (!clipDialog || !meta) return;
                 const duration = Math.max(1, clipDialog.end - clipDialog.start);
                 const cmd = `#!/bin/sh
-# TJ Viral Clip AI Studio — 9:16 clip render command
+# TJ Universal Video Intelligence AI — 9:16 clip render command
 # Requires: ffmpeg installed locally, plus a media file you are permitted to edit.
 # Source: ${meta.sourceUrl}
 # Segment: ${clipDialog.start}s → ${clipDialog.end}s (${duration.toFixed(1)}s)

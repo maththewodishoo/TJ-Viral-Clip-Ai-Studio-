@@ -1,4 +1,12 @@
-export type Platform = "youtube" | "youtube-shorts" | "tiktok" | "instagram" | "facebook" | "x" | "other";
+export type Platform =
+  | "youtube"
+  | "youtube-shorts"
+  | "tiktok"
+  | "instagram"
+  | "facebook"
+  | "x"
+  | "vimeo"
+  | "other";
 
 export interface VideoMeta {
   title: string;
@@ -184,6 +192,175 @@ export interface CommandItem {
   createdAt: number;
 }
 
+/* ------------------------------------------------------------------ */
+/* Universal video intelligence                                       */
+/* ------------------------------------------------------------------ */
+
+export interface CoverageGap {
+  start: number;
+  end: number;
+}
+
+/** How much of a video was actually processed — never a performance prediction. */
+export interface VideoCoverage {
+  analysedSeconds: number;
+  totalSeconds: number;
+  percent: number;
+  method: string;
+  gaps: CoverageGap[];
+  warnings: string[];
+}
+
+export interface FrameSample {
+  time: number;
+  description: string;
+  dataUrl?: string;
+}
+
+export interface SceneDetection {
+  start: number;
+  end: number;
+  label: string;
+}
+
+export interface VideoJob {
+  id: string;
+  title: string;
+  sourceUrl: string;
+  platform: Platform;
+  thumbnail?: string;
+  author?: string;
+  duration?: number;
+  coverage: VideoCoverage;
+  transcriptId?: string;
+  scenes?: SceneDetection[];
+  frames?: FrameSample[];
+  summary?: string;
+  provider?: string;
+  processorUrl?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface BattleScores {
+  hook: number;
+  retention: number;
+  storytelling: number;
+  clarity: number;
+  emotion: number;
+  information: number;
+  pacing: number;
+  shareability: number;
+  ending: number;
+}
+
+export interface ScoreSheet {
+  scores: BattleScores;
+  total: number;
+}
+
+export interface ScriptBattle {
+  original: ScoreSheet;
+  improved: ScoreSheet;
+  winner: "original" | "improved" | "tie";
+  reasons: string[];
+  disclaimer: string;
+  provider?: string;
+}
+
+export interface ImprovedScriptBeat {
+  timecode: string;
+  narration: string;
+  visual?: string;
+}
+
+export interface ImprovedScript {
+  title: string;
+  audience: string;
+  originalWeaknesses: string[];
+  removedIntro: string;
+  hook: string;
+  beats: ImprovedScriptBeat[];
+  ending: string;
+  cta: string;
+  fullText: string;
+  provider?: string;
+}
+
+export interface TimedScene {
+  timecode: string;
+  visual: string;
+  narration: string;
+  onScreenText: string;
+  sound: string;
+  editing: string;
+}
+
+export interface TimedScript {
+  seconds: 30 | 45;
+  hook: string;
+  narration: string;
+  scenes: TimedScene[];
+  ending: string;
+  cta: string;
+  wordCount: number;
+  estimatedSeconds: number;
+  fullText: string;
+}
+
+export interface ImagePromptParts {
+  subject: string;
+  environment: string;
+  lighting: string;
+  camera: string;
+  composition: string;
+  cinematic: string;
+  consistency: string;
+  aspect: string;
+  negative: string;
+  text: string;
+}
+
+export interface VideoPromptParts {
+  subjectMovement: string;
+  cameraMovement: string;
+  transitions: string;
+  motionIntensity: string;
+  duration: string;
+  continuity: string;
+  text: string;
+}
+
+export interface ScenePrompt {
+  id: string;
+  index: number;
+  timecode: string;
+  narration: string;
+  image: ImagePromptParts;
+  video: VideoPromptParts;
+}
+
+export interface ContentPackage {
+  id: string;
+  title: string;
+  sourceUrl?: string;
+  transcript: string;
+  originalScript: string;
+  improvedScript: ImprovedScript;
+  hooks: HookIdea[];
+  timed: TimedScript[];
+  battle: ScriptBattle;
+  scenes: ScenePrompt[];
+  voiceoverNotes: string;
+  captions: string;
+  hashtags: string[];
+  description: string;
+  cta: string;
+  coverage?: VideoCoverage;
+  createdAt: number;
+  provider?: string;
+}
+
 export type AIFeature = "text" | "analysis" | "transcription" | "image" | "speech";
 
 export interface Settings {
@@ -191,6 +368,8 @@ export interface Settings {
   brandVoice: string;
   defaultAspect: string;
   cloudApiBase: string;
+  /** Optional external yt-dlp/FFmpeg/Whisper service (Workers cannot run it). */
+  processorUrl: string;
 }
 
 export interface Workspace {
@@ -206,6 +385,8 @@ export interface Workspace {
   calendar: CalendarEntry[];
   workflows: Workflow[];
   commands: CommandItem[];
+  videoJobs: VideoJob[];
+  packages: ContentPackage[];
   settings: Settings;
   onboardingDone: boolean;
 }

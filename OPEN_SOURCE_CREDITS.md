@@ -28,12 +28,13 @@ These projects informed the architecture. Where they are not bundled, that is de
 
 | Project | Functionality evaluated | Licence (upstream at review) | Integration decision |
 | --- | --- | --- | --- |
-| [yt-dlp](https://github.com/yt-dlp/yt-dlp) | Video/audio retrieval from public platforms | Unlicense (public domain); bundled release artifacts also include ISC/MIT components | **Not bundled.** Browser media extraction is unreliable and platform-restricted. Documented for a self-hosted processing service; the UI never pretends downloads succeed. |
+| [yt-dlp](https://github.com/yt-dlp/yt-dlp) | Video/audio retrieval from public platforms | Unlicense (public domain); bundled release artifacts also include ISC/MIT components | **Invoked, not vendored:** `services/processor` calls the installed `yt-dlp` binary. Downloaded media is deleted after each request. Platform terms and copyright still apply. |
 | [OpenAI Whisper](https://github.com/openai/whisper) | Speech-to-text, timestamps | MIT | **Used through APIs**, not vendored. Whisper models power OpenAI/Groq transcription endpoints. |
-| [faster-whisper](https://github.com/SYSTRAN/faster-whisper) | CTranslate2 Whisper inference (CPU/GPU) | MIT | **Not bundled** (Python + native runtime). Recommended for a self-hosted transcription service. |
+| [faster-whisper](https://github.com/SYSTRAN/faster-whisper) | CTranslate2 Whisper inference (CPU/GPU) | MIT | **Invoked, not vendored:** `services/processor` imports `faster-whisper` for CPU transcription when a video has no captions. Model weights download on first use. |
 | [WhisperX](https://github.com/m-bain/whisperX) | Word-level alignment + diarisation | BSD-2-Clause per repository LICENSE (package metadata has reported MIT — verify upstream) | **Not bundled.** Diarisation is provider-dependent and labelled as such in the UI. |
-| [FFmpeg](https://github.com/FFmpeg/FFmpeg) | Decoding, trimming, 9:16 crop, subtitles | LGPL-2.1-or-later by default; GPL if built with GPL components | **Not embedded.** The studio generates tested-shape ffmpeg commands for local rendering and documents the optional processor service. Respect the licence of the ffmpeg build you use. |
-| [PySceneDetect](https://github.com/Breakthrough/PySceneDetect) | Scene-cut / shot detection | BSD-3-Clause | **Not integrated.** Planned as an optional preprocessing step in the external processor (shot boundaries could improve clip framing). |
+| [FFmpeg](https://github.com/FFmpeg/FFmpeg) | Decoding, trimming, 9:16 crop, subtitles | LGPL-2.1-or-later by default; GPL if built with GPL components | **Invoked, not embedded:** the processing container installs FFmpeg for audio extraction, scene detection, frame sampling and clip rendering. Respect the licence of the FFmpeg build you deploy. |
+| [bradautomates/claude-video](https://github.com/bradautomates/claude-video) | `/watch` pipeline: yt-dlp download → native captions first → Whisper fallback → scene/keyframe sampling | MIT | **Approach reused, no code copied.** `services/processor` implements the same documented order (captions before Whisper, scene-change frames) in original Python. Attribution retained here and in `services/processor/README.md`. |
+| [PySceneDetect](https://github.com/Breakthrough/PySceneDetect) | Scene-cut / shot detection | BSD-3-Clause | **Not adopted.** The processor uses FFmpeg's built-in `select='gt(scene,…)'` pass instead, to avoid another Python dependency. |
 | [youtube-clipping](https://github.com/ShayanNoorullah/youtube-clipping) | Clip extraction experiments | Not verified during review | **Not used.** Licence and maintenance could not be confirmed, so no code was taken. |
 
 ### Additional projects assessed but not adopted
@@ -59,7 +60,8 @@ No API keys, model weights or proprietary assets are included in this repository
 
 ## 4. Attribution and modifications
 
-- Application source in this repository is original work for TJ Viral Clip AI Studio.
+- Application source in this repository is original work for TJ Universal Video Intelligence AI.
+- The video-processing sequence (native captions before Whisper, scene-change frame sampling) follows the MIT-licensed [claude-video](https://github.com/bradautomates/claude-video) `/watch` design. No source files were copied; the Python implementation here is original and the upstream MIT notice should be retained if you redistribute derived code.
 - Libraries are consumed as published npm packages; they were not patched, rebranded or relicensed.
 - The neon dashboard visual language is an original implementation inspired by the supplied design reference; the presenter artwork is hand-authored SVG, not a copied asset.
 - If you add a GPL-licensed component (for example a GPL FFmpeg build) to a distributed network service, review the obligations that apply to your deployment.

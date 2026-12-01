@@ -10,10 +10,13 @@ import {
   Image as ImageIcon,
   LayoutDashboard,
   Mic,
+  Package,
+  ScanEye,
   Send,
   Settings2,
   Share2,
   TrendingUp,
+  Trophy,
   Video,
   Workflow,
   type LucideIcon,
@@ -29,10 +32,13 @@ export interface NavItem {
 
 export const NAV_ITEMS: NavItem[] = [
   { to: "/", label: "Dashboard", icon: LayoutDashboard, group: "workspace" },
+  { to: "/intelligence", label: "Video Intelligence", icon: ScanEye, group: "workspace", short: "Intelligence" },
   { to: "/transcription", label: "Transcription Studio", icon: FileAudio, group: "workspace", short: "Transcribe" },
   { to: "/analyser", label: "Viral Video Analyser", icon: Video, group: "workspace", short: "Analyse" },
   { to: "/content-intelligence", label: "Content Intelligence", icon: Brain, group: "workspace", short: "Insights" },
   { to: "/hooks", label: "Hook Generator", icon: Flame, group: "create" },
+  { to: "/battle", label: "Viral Script Battle", icon: Trophy, group: "create", short: "Battle" },
+  { to: "/package", label: "Content Package", icon: Package, group: "create", short: "Package" },
   { to: "/script-studio", label: "Script Studio", icon: FileText, group: "create", short: "Scripts" },
   { to: "/image-prompts", label: "Image Prompt Studio", icon: ImageIcon, group: "create" },
   { to: "/storyboard", label: "Video Storyboard", icon: Clapperboard, group: "create", short: "Storyboard" },
@@ -46,8 +52,6 @@ export const NAV_ITEMS: NavItem[] = [
   { to: "/providers", label: "AI Providers", icon: Cpu, group: "system" },
   { to: "/settings", label: "Settings & Diagnostics", icon: Settings2, group: "system", short: "Settings" },
 ];
-
-export const MOBILE_NAV = ["/", "/analyser", "/script-studio", "/library", "/settings"];
 
 export function navLabel(path: string): string {
   return NAV_ITEMS.find((item) => item.to === path)?.label ?? "Dashboard";

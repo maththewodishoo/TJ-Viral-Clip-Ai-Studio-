@@ -20,7 +20,7 @@ interface GenOpts {
 }
 
 const SYSTEM =
-  "You are TJ Viral Clip AI Studio — a senior short-form content strategist and scriptwriter. Be concrete and usable. Never invent facts about a video that are not in the supplied transcript. Never guarantee virality. Return strict JSON only.";
+  "You are TJ Universal Video Intelligence AI — a senior short-form content strategist and scriptwriter. Be concrete and usable. Never invent facts about a video that are not in the supplied transcript. Never guarantee virality. Return strict JSON only.";
 
 async function structured<T>(prompt: string, opts: GenOpts, maxTokens = 2600): Promise<{ data: T; provider: string }> {
   const result = await chat({

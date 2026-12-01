@@ -5,7 +5,7 @@ const localChromium = "/home/daytona/.cache/ms-playwright/chromium-1255/chrome-l
 const executablePath =
   process.env.PLAYWRIGHT_CHROMIUM_PATH || (existsSync(localChromium) ? localChromium : undefined);
 
-const BASE = process.env.SMOKE_BASE ?? "http://127.0.0.1:5173";
+const BASE = process.env.SMOKE_BASE ?? "http://127.0.0.1:3000";
 mkdirSync("tmp-screens", { recursive: true });
 
 const browser = await chromium.launch({ executablePath });
@@ -18,10 +18,10 @@ page.on("console", (m) => {
 });
 
 const ROUTES = [
-  "/", "/transcription", "/analyser", "/content-intelligence", "/hooks",
-  "/script-studio", "/image-prompts", "/storyboard", "/voiceover", "/social",
-  "/trends", "/calendar", "/automation", "/social-command", "/library",
-  "/providers", "/settings",
+  "/", "/intelligence", "/battle", "/package", "/transcription", "/analyser",
+  "/content-intelligence", "/hooks", "/script-studio", "/image-prompts", "/storyboard",
+  "/voiceover", "/social", "/trends", "/calendar", "/automation", "/social-command",
+  "/library", "/providers", "/settings",
 ];
 let bad = 0;
 for (const route of ROUTES) {
@@ -45,8 +45,8 @@ await page.screenshot({ path: "tmp-screens/desktop-providers.png", fullPage: tru
 
 // real interaction: invalid URL error
 await page.goto(`${BASE}/`, { waitUntil: "networkidle" });
-await page.getByLabel("Video URL").fill("https://vimeo.com/12345");
-await page.getByRole("button", { name: "Analyse Video" }).first().click();
+await page.getByLabel("Video URL").fill("https://example.com/not-a-video");
+await page.getByRole("button", { name: "Analyze Video" }).first().click();
 await page.waitForTimeout(300);
 const inlineError = await page.getByText("Unsupported platform").first().isVisible().catch(() => false);
 console.log(`${inlineError ? "PASS" : "FAIL"} invalid URL inline error`);
@@ -77,7 +77,9 @@ await page.evaluate(() => {
     calendar: [],
     workflows: [],
     commands: [],
-    settings: { routing: {}, brandVoice: "", defaultAspect: "9:16", cloudApiBase: "" },
+    videoJobs: [],
+    packages: [],
+    settings: { routing: {}, brandVoice: "", defaultAspect: "9:16", cloudApiBase: "", processorUrl: "" },
     onboardingDone: true,
   };
   localStorage.setItem("tjv.studio.workspace.v1", JSON.stringify(workspace));
@@ -93,14 +95,14 @@ const m = await mobile.newPage();
 m.on("pageerror", (e) => errors.push(`mobile pageerror: ${e.message}`));
 await m.goto(`${BASE}/`, { waitUntil: "networkidle" });
 const mo = await m.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 2);
-const bottom = await m.locator('nav[aria-label="Primary mobile"]').isVisible();
+const bottom = await m.locator('nav[aria-label="App navigation"]').isVisible();
 console.log(`${!mo ? "PASS" : "FAIL"} mobile overflow=${mo}; bottomNav=${bottom}`);
 if (mo || !bottom) bad++;
 await m.screenshot({ path: "tmp-screens/mobile-dashboard.png", fullPage: true });
-await m.getByRole("button", { name: "Open navigation" }).click();
+await m.getByRole("button", { name: "More" }).click();
 await m.waitForTimeout(400);
 const drawer = await m.getByRole("link", { name: "Content Intelligence" }).isVisible().catch(() => false);
-console.log(`${drawer ? "PASS" : "FAIL"} mobile drawer`);
+console.log(`${drawer ? "PASS" : "FAIL"} mobile more-sheet`);
 if (!drawer) bad++;
 await m.screenshot({ path: "tmp-screens/mobile-drawer.png" });
 

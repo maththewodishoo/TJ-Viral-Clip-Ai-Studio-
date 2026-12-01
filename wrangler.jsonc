@@ -35,4 +35,9 @@
   //   GEMINI_API_KEY, OPENROUTER_API_KEY, OPENAI_API_KEY, GROQ_API_KEY,
   //   ANTHROPIC_API_KEY, ELEVENLABS_API_KEY, API_AUTH_TOKEN,
   //   PROCESSOR_URL, PROCESSOR_TOKEN
+  //
+  // The worker name and D1 database name are intentionally unchanged so an
+  // existing deployment and its data survive the product rename.
+  // Video intelligence needs a separate processor service (services/processor):
+  // Cloudflare Workers cannot run yt-dlp, FFmpeg or Whisper.
 }

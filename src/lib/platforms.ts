@@ -46,6 +46,12 @@ export const PLATFORM_RULES: PlatformRule[] = [
     hosts: ["x.com", "www.x.com", "twitter.com", "www.twitter.com", "t.co"],
     color: "#a3a3a3",
   },
+  {
+    platform: "vimeo",
+    label: "Vimeo",
+    hosts: ["vimeo.com", "www.vimeo.com", "player.vimeo.com"],
+    color: "#1ab7ea",
+  },
 ];
 
 export const PLATFORM_LABEL: Record<Platform, string> = {
@@ -55,7 +61,8 @@ export const PLATFORM_LABEL: Record<Platform, string> = {
   instagram: "Instagram",
   facebook: "Facebook",
   x: "X / Twitter",
-  other: "Other",
+  vimeo: "Vimeo",
+  other: "Direct link",
 };
 
 export interface ParsedVideoUrl {
@@ -90,11 +97,19 @@ export function parseVideoUrl(raw: string): ParsedVideoUrl {
   const host = url.hostname.toLowerCase();
   const candidates = PLATFORM_RULES.filter((rule) => rule.hosts.includes(host));
   if (candidates.length === 0) {
+    if (isDirectMediaUrl(input)) {
+      return {
+        valid: true,
+        platform: "other",
+        platformLabel: "Direct video link",
+        normalized: url.toString(),
+      };
+    }
     return {
       valid: false,
       platform: "other",
       platformLabel: "Unsupported",
-      reason: "Unsupported platform. Use YouTube, TikTok, Instagram, Facebook or X.",
+      reason: "Unsupported platform. Use YouTube, TikTok, Instagram, Facebook, X, Vimeo or a direct video link.",
     };
   }
   const matched =

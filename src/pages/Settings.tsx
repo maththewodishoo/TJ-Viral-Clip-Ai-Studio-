@@ -25,13 +25,14 @@ export default function Settings() {
   const fileRef = useRef<HTMLInputElement>(null);
   const [brandVoice, setBrandVoice] = useState(settings.brandVoice);
   const [cloudApiBase, setCloudApiBase] = useState(settings.cloudApiBase);
+  const [processorUrl, setProcessorUrl] = useState(settings.processorUrl ?? "");
   const [checks, setChecks] = useState<CheckResult[]>([]);
   const [running, setRunning] = useState(false);
 
   const storageBytes = new Blob([JSON.stringify(ws)]).size;
 
   const saveSettings = () => {
-    updateSettings({ brandVoice, cloudApiBase: cloudApiBase.trim() });
+    updateSettings({ brandVoice, cloudApiBase: cloudApiBase.trim(), processorUrl: processorUrl.trim() });
     toast.push("Settings saved.", "success");
   };
 
@@ -154,6 +155,19 @@ export default function Settings() {
                     placeholder="https://tj-studio-api.your-name.workers.dev"
                     className="h-9 font-mono text-[10.5px]"
                   />
+                </label>
+                <label className="block sm:col-span-2">
+                  <span className="label">Video processing service URL</span>
+                  <Input
+                    value={processorUrl}
+                    onChange={(e) => setProcessorUrl(e.target.value)}
+                    placeholder="https://your-processor.example.com"
+                    className="h-9 font-mono text-[10.5px]"
+                  />
+                  <span className="mt-1 block text-[10px] leading-snug text-[#7c749f]">
+                    Optional separate service running yt-dlp, FFmpeg and Whisper (see services/processor).
+                    Cloudflare Workers cannot run that stack, so video download, frames and coverage need it.
+                  </span>
                 </label>
               </div>
               <Button size="sm" variant="primary" onClick={saveSettings}>Save preferences</Button>

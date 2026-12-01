@@ -201,7 +201,7 @@ async function callChat(conn: ProviderConnection, opts: ChatOptions): Promise<Ch
   };
   if (def.id === "openrouter") {
     headers["HTTP-Referer"] = typeof window !== "undefined" ? window.location.origin : "https://localhost";
-    headers["X-Title"] = "TJ Viral Clip AI Studio";
+    headers["X-Title"] = "TJ Universal Video Intelligence AI";
   }
   const { signal, done } = withTimeout();
   try {

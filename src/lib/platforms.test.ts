@@ -28,8 +28,14 @@ describe("parseVideoUrl", () => {
     expect(parseVideoUrl("https://x.com/user/status/123").platform).toBe("x");
   });
 
+  it("supports Vimeo and direct media links", () => {
+    expect(parseVideoUrl("https://vimeo.com/123").platform).toBe("vimeo");
+    expect(parseVideoUrl("https://cdn.example.com/full/clip.mp4").valid).toBe(true);
+    expect(parseVideoUrl("https://cdn.example.com/full/clip.mp4").platform).toBe("other");
+  });
+
   it("rejects unsupported hosts and bad input", () => {
-    expect(parseVideoUrl("https://vimeo.com/123").valid).toBe(false);
+    expect(parseVideoUrl("https://example.com/page").valid).toBe(false);
     expect(parseVideoUrl("not a url").valid).toBe(false);
     expect(parseVideoUrl("").valid).toBe(false);
     expect(parseVideoUrl("ftp://youtube.com/watch?v=1").valid).toBe(false);

@@ -1,5 +1,5 @@
 /**
- * TJ Viral Clip AI Studio — Cloudflare Worker API
+ * TJ Universal Video Intelligence AI — Cloudflare Worker API
  *
  * Optional backend for production:
  *  - keeps AI provider keys server-side (Worker secrets)
@@ -205,7 +205,7 @@ async function handleChat(request: Request, env: Env): Promise<Response> {
       };
       const base = bases[provider];
       if (!base) return json({ error: `Unsupported provider ${provider}` }, 400, env);
-      text = await callOpenAICompatible(base, key, body, provider === "openrouter" ? { "X-Title": "TJ Viral Clip AI Studio" } : {});
+      text = await callOpenAICompatible(base, key, body, provider === "openrouter" ? { "X-Title": "TJ Universal Video Intelligence AI" } : {});
     }
     if (!text.trim()) return json({ error: "Provider returned an empty response." }, 502, env);
     return json({ text }, 200, env);
@@ -408,6 +408,82 @@ async function handleClips(request: Request, env: Env): Promise<Response> {
   }
 }
 
+/* ------------------------------ AI models ------------------------------- */
+
+async function handleModels(request: Request, env: Env, url: URL): Promise<Response> {
+  const provider = url.searchParams.get("provider") ?? "gemini";
+  const key = providerKey(env, provider);
+  if (!key) return json({ error: `No ${provider} secret configured on this Worker.` }, 400, env);
+  try {
+    if (provider === "gemini") {
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}`,
+      );
+      if (!res.ok) return json({ error: `Gemini ${res.status}` }, 502, env);
+      const data = (await res.json()) as { models?: Array<{ name?: string }> };
+      return json({ ids: (data.models ?? []).map((m) => (m.name ?? "").replace(/^models\//, "")) }, 200, env);
+    }
+    const bases: Record<string, string> = {
+      openrouter: "https://openrouter.ai/api/v1",
+      openai: "https://api.openai.com/v1",
+      groq: "https://api.groq.com/openai/v1",
+      nvidia: "https://integrate.api.nvidia.com/v1",
+    };
+    const base = bases[provider];
+    if (!base) return json({ error: `Unsupported provider ${provider}` }, 400, env);
+    const res = await fetch(`${base}/models`, { headers: { authorization: `Bearer ${key}` } });
+    if (!res.ok) return json({ error: `${provider} ${res.status}` }, 502, env);
+    const data = (await res.json()) as {
+      data?: Array<{ id?: string; pricing?: { prompt?: string; completion?: string } }>;
+    };
+    const models = data.data ?? [];
+    const free = models
+      .filter((m) => m.id?.endsWith(":free"))
+      .map((m) => m.id!);
+    return json({ ids: models.map((m) => m.id ?? "").filter(Boolean), free }, 200, env);
+  } catch (err) {
+    return json({ error: err instanceof Error ? err.message : "Model discovery failed." }, 502, env);
+  }
+}
+
+/* --------------------------- Video processing --------------------------- */
+
+/**
+ * Forward a video analysis request to the external processing service.
+ * Workers cannot run yt-dlp/FFmpeg/Whisper, so this is an authenticated proxy
+ * that keeps PROCESSOR_TOKEN out of the browser.
+ */
+async function handleVideoAnalyse(request: Request, env: Env): Promise<Response> {
+  if (!env.PROCESSOR_URL) {
+    return json(
+      {
+        error:
+          "No video processing service configured. Set PROCESSOR_URL to a service running yt-dlp + FFmpeg + Whisper (see services/processor).",
+        requires: ["PROCESSOR_URL", "PROCESSOR_TOKEN"],
+      },
+      501,
+      env,
+    );
+  }
+  const body = await readJson<{ url?: string; maxSeconds?: number; transcribe?: boolean }>(request);
+  if (!body.url) return json({ error: "url is required" }, 400, env);
+  try {
+    const res = await fetch(`${env.PROCESSOR_URL.replace(/\/+$/, "")}/analyse`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        ...(env.PROCESSOR_TOKEN ? { authorization: `Bearer ${env.PROCESSOR_TOKEN}` } : {}),
+      },
+      body: JSON.stringify({ url: body.url, max_seconds: body.maxSeconds ?? 600, transcribe: body.transcribe ?? true }),
+    });
+    const text = await res.text();
+    if (!res.ok) return json({ error: `Processing service responded ${res.status}: ${text.slice(0, 300)}` }, 502, env);
+    return new Response(text, { status: 200, headers: { "content-type": "application/json", ...corsHeaders(env) } });
+  } catch (err) {
+    return json({ error: err instanceof Error ? err.message : "Processing service unreachable." }, 502, env);
+  }
+}
+
 function base64FromBuffer(buffer: ArrayBuffer): string {
   const bytes = new Uint8Array(buffer);
   let binary = "";
@@ -439,6 +515,7 @@ export default {
             processor: Boolean(env.PROCESSOR_URL),
           },
           authRequired: Boolean(env.API_AUTH_TOKEN),
+          videoProcessing: Boolean(env.PROCESSOR_URL),
           time: new Date().toISOString(),
         },
         200,
@@ -454,6 +531,8 @@ export default {
       if (url.pathname === "/api/ai/chat" && request.method === "POST") return await handleChat(request, env);
       if (url.pathname === "/api/ai/transcribe" && request.method === "POST") return await handleTranscribe(request, env);
       if (url.pathname === "/api/ai/image" && request.method === "POST") return await handleImage(request, env);
+      if (url.pathname === "/api/ai/models" && request.method === "GET") return await handleModels(request, env, url);
+      if (url.pathname === "/api/video/analyse" && request.method === "POST") return await handleVideoAnalyse(request, env);
       if (url.pathname === "/api/clips" && request.method === "POST") return await handleClips(request, env);
       if (url.pathname.startsWith("/api/projects")) return await handleProjects(request, env, url);
       if (url.pathname === "/api/trends") {

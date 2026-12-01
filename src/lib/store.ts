@@ -23,11 +23,14 @@ function emptyWorkspace(): Workspace {
     calendar: [],
     workflows: [],
     commands: [],
+    videoJobs: [],
+    packages: [],
     settings: {
       routing: {},
       brandVoice: "Clear, energetic and useful. No hype that the footage cannot support.",
       defaultAspect: "9:16",
       cloudApiBase: "",
+      processorUrl: "",
     },
     onboardingDone: false,
   };
@@ -52,6 +55,8 @@ function migrate(raw: unknown): Workspace {
     calendar: Array.isArray(data.calendar) ? data.calendar : [],
     workflows: Array.isArray(data.workflows) ? data.workflows : [],
     commands: Array.isArray(data.commands) ? data.commands : [],
+    videoJobs: Array.isArray(data.videoJobs) ? data.videoJobs : [],
+    packages: Array.isArray(data.packages) ? data.packages : [],
     trends: Array.isArray(data.trends) && data.trends.length ? data.trends : base.trends,
   };
 }
@@ -113,6 +118,26 @@ export function useSettings(): Settings {
 export function updateSettings(patch: Partial<Settings>) {
   mutateWorkspace((draft) => {
     draft.settings = { ...draft.settings, ...patch };
+  });
+}
+
+/** Insert or update a video intelligence job, newest first. */
+export function upsertVideoJob(job: Workspace["videoJobs"][number]) {
+  mutateWorkspace((draft) => {
+    const index = draft.videoJobs.findIndex((item) => item.id === job.id);
+    if (index >= 0) draft.videoJobs[index] = { ...job, updatedAt: Date.now() };
+    else draft.videoJobs.unshift(job);
+    draft.videoJobs = draft.videoJobs.slice(0, 200);
+  });
+}
+
+/** Insert or update a generated content package. */
+export function upsertPackage(pkg: Workspace["packages"][number]) {
+  mutateWorkspace((draft) => {
+    const index = draft.packages.findIndex((item) => item.id === pkg.id);
+    if (index >= 0) draft.packages[index] = pkg;
+    else draft.packages.unshift(pkg);
+    draft.packages = draft.packages.slice(0, 100);
   });
 }
 

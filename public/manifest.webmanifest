@@ -1,18 +1,57 @@
 {
-  "name": "TJ Viral Clip AI Studio",
-  "short_name": "TJ Studio",
-  "description": "Build. Analyse. Recreate. Go viral.",
+  "name": "TJ Universal Video Intelligence AI",
+  "short_name": "TJ Universal",
+  "description": "Watch any video. Understand everything. Create something better.",
+  "id": "/",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
-  "background_color": "#05030d",
-  "theme_color": "#070312",
-  "orientation": "portrait-primary",
+  "display_override": ["standalone", "minimal-ui"],
+  "background_color": "#03071A",
+  "theme_color": "#050A20",
+  "orientation": "portrait",
+  "categories": ["productivity", "video", "utilities"],
   "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
     {
       "src": "/favicon.svg",
       "sizes": "any",
       "type": "image/svg+xml",
-      "purpose": "any maskable"
+      "purpose": "any"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Analyse a video",
+      "short_name": "Analyse",
+      "url": "/intelligence"
+    },
+    {
+      "name": "Viral Script Battle",
+      "short_name": "Battle",
+      "url": "/battle"
+    },
+    {
+      "name": "History",
+      "short_name": "History",
+      "url": "/library"
     }
   ]
 }

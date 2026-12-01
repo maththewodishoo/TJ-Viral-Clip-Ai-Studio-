@@ -131,12 +131,18 @@ export function Panel({
   children,
   className,
   hover,
+  id,
 }: {
   children: ReactNode;
   className?: string;
   hover?: boolean;
+  id?: string;
 }) {
-  return <div className={cn("panel", hover && "panel-hover", className)}>{children}</div>;
+  return (
+    <div id={id} className={cn("panel", hover && "panel-hover", className)}>
+      {children}
+    </div>
+  );
 }
 
 export function SectionHeader({

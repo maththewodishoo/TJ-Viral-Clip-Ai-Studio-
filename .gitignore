@@ -46,3 +46,11 @@ tmp-screens/
 *.m4a
 *.wav
 !public/**/*.mp4
+
+# Local verification artefacts (screenshots, smoke output)
+artifacts/
+tmp-screens/
+
+# Python bytecode
+__pycache__/
+*.pyc

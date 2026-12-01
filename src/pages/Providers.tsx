@@ -14,6 +14,7 @@ import {
   type ProviderId,
 } from "@/lib/providers";
 import { testConnection } from "@/lib/ai";
+import { discoverModels } from "@/lib/models";
 import { useSettings, updateSettings } from "@/lib/store";
 import type { AIFeature } from "@/lib/types";
 
@@ -37,6 +38,34 @@ export default function Providers() {
     mode: "direct",
   });
   const [busy, setBusy] = useState<string | null>(null);
+  const [discovered, setDiscovered] = useState<string[]>([]);
+  const [discoveryNote, setDiscoveryNote] = useState("");
+
+  const loadModels = async (id: ProviderId) => {
+    setBusy(`models-${id}`);
+    setDiscoveryNote("");
+    try {
+      const result = await discoverModels({
+        providerId: id,
+        apiKey: form.apiKey.trim() || undefined,
+        baseUrl: form.baseUrl.trim() || undefined,
+      });
+      setDiscovered(result.ids);
+      const note = result.free.length
+        ? `${result.free.length} free model${result.free.length === 1 ? "" : "s"} detected. ${result.note}`
+        : result.note;
+      setDiscoveryNote(`${result.ids.length} models available. ${note}`);
+      if (!form.model && result.ids[0]) setForm((prev) => ({ ...prev, model: result.ids[0] }));
+      toast.push(
+        result.free.length ? `${result.free.length} free models found.` : `${result.ids.length} models found.`,
+        "success",
+      );
+    } catch (err) {
+      toast.push(err instanceof Error ? err.message : "Model discovery failed.", "error");
+    } finally {
+      setBusy(null);
+    }
+  };
 
   const openForm = (id: ProviderId) => {
     const existing = connections.find((c) => c.providerId === id);
@@ -47,6 +76,8 @@ export default function Providers() {
       baseUrl: existing?.baseUrl ?? "",
       mode: existing?.mode ?? "direct",
     });
+    setDiscovered([]);
+    setDiscoveryNote("");
     setExpanded(id === expanded ? null : id);
   };
 
@@ -216,11 +247,23 @@ export default function Providers() {
                           </label>
                           <label className="block">
                             <span className="label">Model</span>
-                            <Select value={form.model} onChange={(e) => setForm({ ...form, model: e.target.value })} className="h-9 text-[11.5px]">
-                              {[...new Set([...def.models, form.model])].filter(Boolean).map((m) => (
-                                <option key={m} value={m}>{m}</option>
-                              ))}
-                            </Select>
+                            <div className="flex gap-1.5">
+                              <Select value={form.model} onChange={(e) => setForm({ ...form, model: e.target.value })} className="h-9 text-[11.5px]">
+                                {[...new Set([...discovered, ...def.models, form.model])].filter(Boolean).map((m) => (
+                                  <option key={m} value={m}>{m}</option>
+                                ))}
+                              </Select>
+                              <Button
+                                size="sm"
+                                variant="secondary"
+                                className="h-9 shrink-0"
+                                loading={busy === `models-${def.id}`}
+                                onClick={() => void loadModels(def.id)}
+                                title="Ask the provider which models this key can use"
+                              >
+                                Detect
+                              </Button>
+                            </div>
                           </label>
                         </div>
                         {form.mode === "direct" && (
@@ -245,6 +288,11 @@ export default function Providers() {
                             className="h-9 font-mono text-[11px]"
                           />
                         </label>
+                        {discoveryNote && (
+                          <p className="rounded-lg border border-sky-500/20 bg-sky-500/[0.07] px-2 py-1.5 text-[10px] leading-relaxed text-sky-100/85">
+                            {discoveryNote}
+                          </p>
+                        )}
                         <p className="text-[9.5px] leading-relaxed text-[#7c749f]">{def.notes}</p>
                         <div className="flex flex-wrap gap-1.5">
                           <Button size="sm" variant="primary" onClick={() => void save(def.id, true)} loading={busy === def.id}>

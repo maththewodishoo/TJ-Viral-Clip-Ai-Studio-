@@ -1,6 +1,9 @@
 import { Navigate, Route, Routes } from "react-router-dom";
 import { AppShell } from "./components/layout/AppShell";
 import Overview from "./pages/Overview";
+import Intelligence from "./pages/Intelligence";
+import ScriptBattle from "./pages/ScriptBattle";
+import ContentPackagePage from "./pages/ContentPackage";
 import Analyser from "./pages/Analyser";
 import Transcription from "./pages/Transcription";
 import ContentIntelligence from "./pages/ContentIntelligence";
@@ -23,6 +26,9 @@ export default function App() {
     <Routes>
       <Route element={<AppShell />}>
         <Route path="/" element={<Overview />} />
+        <Route path="/intelligence" element={<Intelligence />} />
+        <Route path="/battle" element={<ScriptBattle />} />
+        <Route path="/package" element={<ContentPackagePage />} />
         <Route path="/transcription" element={<Transcription />} />
         <Route path="/analyser" element={<Analyser />} />
         <Route path="/content-intelligence" element={<ContentIntelligence />} />

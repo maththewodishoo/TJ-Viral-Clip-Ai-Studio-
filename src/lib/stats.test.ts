@@ -18,7 +18,9 @@ function makeWorkspace(overrides: Partial<Workspace> = {}): Workspace {
     calendar: [],
     workflows: [],
     commands: [],
-    settings: { routing: {}, brandVoice: "", defaultAspect: "9:16", cloudApiBase: "" },
+    videoJobs: [],
+    packages: [],
+    settings: { routing: {}, brandVoice: "", defaultAspect: "9:16", cloudApiBase: "", processorUrl: "" },
     onboardingDone: false,
     ...overrides,
   };

@@ -131,15 +131,28 @@ Static-only alternative: deploy `dist/` to Cloudflare Pages (build `bun run buil
 
 See `env.example`. Never commit real values; `.gitignore` excludes `.env*` except the example.
 
-## 6. Processing service contract (optional)
+## 6. Processing service contract
 
-The Worker calls `POST ${PROCESSOR_URL}/render` with:
+A ready-to-run implementation lives in [`services/processor`](services/processor/README.md)
+(FastAPI + yt-dlp + FFmpeg + faster-whisper). Two endpoints matter:
+
+**Analysis** — `POST ${PROCESSOR_URL}/analyse`
+
+```json
+{ "url": "https://…", "max_seconds": 600, "transcribe": true }
+```
+
+Returns `source`, `captions.segments`, `scenes`, `frames`, `coverage` and `warnings`. The
+frontend recomputes coverage from the returned segments and duration, so a truncated or
+caption-less run cannot claim 100%.
+
+**Rendering** — `POST ${PROCESSOR_URL}/render`
 
 ```json
 { "sourceUrl": "https://…", "start": 12.5, "end": 48, "aspect": "9:16" }
 ```
 
-It expects either `video/mp4` or JSON. A minimal compliant service uses yt-dlp (rights-permitting) and FFmpeg:
+Expects `video/mp4` or JSON. A minimal compliant renderer uses yt-dlp (rights-permitting) and FFmpeg:
 
 ```bash
 ffmpeg -ss 12.5 -to 48 -i input.mp4 \
@@ -149,6 +162,19 @@ ffmpeg -ss 12.5 -to 48 -i input.mp4 \
 
 Only process media you are legally permitted to use, and respect each platform's terms.
 
+Worker configuration for the proxy:
+
+```bash
+wrangler secret put PROCESSOR_URL    # https://your-processor.example.com
+wrangler secret put PROCESSOR_TOKEN  # matches the processor env var
+```
+
+The Worker then exposes `POST /api/video/analyse` and forwards `PROCESSOR_TOKEN` server-side, so the
+token never reaches the browser. Health output reports `videoProcessing: true` when configured.
+
+Frontend: **Settings → Video processing service URL**, or set `processorUrl` in the app settings.
+The processor must allow your app origin in `ALLOWED_ORIGIN` (CORS).
+
 ## 7. Post-deploy checklist
 
 - `/api/health` returns `ok: true` and the expected bindings.
@@ -156,4 +182,8 @@ Only process media you are legally permitted to use, and respect each platform's
 - A transcript can be generated from a small upload.
 - A project saves and reopens after reload.
 - `ALLOWED_ORIGIN` is restricted; `API_AUTH_TOKEN` is set if the API is public.
-- D1 migration applied; `GET /api/projects` returns JSON, not an error.
+- D1 migrations applied — both `0001_init.sql` and `0002_video_intelligence.sql`.
+- `GET /api/projects` returns JSON, not an error.
+- `/api/health` shows `videoProcessing: true` once `PROCESSOR_URL` is set.
+- Video Intelligence returns a coverage percentage that matches the transcript it shows.
+- `/manifest.webmanifest` and `/sw.js` load, and the installed PWA opens offline.

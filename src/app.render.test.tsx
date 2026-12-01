@@ -15,7 +15,10 @@ afterEach(() => {
 });
 
 const ROUTES: Array<[string, string]> = [
-  ["/", "Welcome to"],
+  ["/", "Watch Any Video"],
+  ["/intelligence", "Video Intelligence"],
+  ["/battle", "Viral Script Battle"],
+  ["/package", "Complete Content Package"],
   ["/transcription", "Transcription Studio"],
   ["/analyser", "Viral Video Analyser"],
   ["/content-intelligence", "Content Intelligence"],
@@ -45,7 +48,7 @@ describe("every studio section renders", () => {
         </MemoryRouter>,
       );
       expect(screen.getAllByText(new RegExp(heading, "i")).length).toBeGreaterThan(0);
-      expect(document.querySelectorAll("nav[aria-label='Main'] a").length).toBe(17);
+      expect(document.querySelectorAll("nav[aria-label='Main'] a").length).toBe(20);
     });
   }
 });
@@ -60,7 +63,7 @@ describe("dashboard content", () => {
       </MemoryRouter>,
     );
     expect(screen.getByLabelText("Video URL")).toBeTruthy();
-    expect(screen.getByText(/Analyse any viral video/i)).toBeTruthy();
+    expect(screen.getByText(/Paste Your Video Link Here/i)).toBeTruthy();
     expect(screen.getByText("Videos Analysed")).toBeTruthy();
     expect(screen.getByText(/No projects saved yet/i)).toBeTruthy();
     expect(screen.getByText(/Illustrative sample data/i)).toBeTruthy();
