@@ -189,7 +189,7 @@ export default function ScriptBattlePage() {
       <PageHeader
         icon={<Swords size={18} />}
         title="Viral Script Battle"
-        description="Rewrite the video you analysed, then score the original and the rewrite across nine craft dimensions. Scores are editorial AI estimates, never audience data."
+        description="Rewrite the video you analysed, then score the original and the rewrite across nine craft dimensions. Produces 15, 30, 45, 60 and 90-second scripts. Scores are editorial AI estimates, never audience data."
         actions={
           selectedJob ? (
             <Button size="sm" variant="secondary" onClick={() => navigate(`/package?job=${encodeURIComponent(selectedJob.id)}`)}>
@@ -273,7 +273,7 @@ export default function ScriptBattlePage() {
 
         <div className="mt-3 flex flex-wrap gap-1.5">
           <Button variant="primary" size="md" onClick={() => void runFull()} loading={busy === "all"} disabled={!ready}>
-            <Wand2 size={14} /> Rewrite + battle + 30s/45s
+            <Wand2 size={14} /> Rewrite + battle + scripts
           </Button>
           <Button size="sm" variant="secondary" onClick={() => void rewriteOnly()} loading={busy === "rewrite"} disabled={!ready}>
             Rewrite only
@@ -341,7 +341,7 @@ export default function ScriptBattlePage() {
               <Trophy size={13} /> Score this battle
             </Button>
             <Button size="sm" variant="secondary" onClick={() => void runTimed()} loading={busy === "timed"}>
-              30s + 45s scripts
+              15–90s scripts
             </Button>
           </div>
         </Panel>

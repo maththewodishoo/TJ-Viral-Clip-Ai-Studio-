@@ -9,9 +9,10 @@ import { useWorkspace, mutateWorkspace } from "@/lib/store";
 import { PLATFORM_LABEL } from "@/lib/platforms";
 import { downloadText, formatDuration, timeAgo, truncate } from "@/lib/utils";
 
-type Tab = "projects" | "transcripts" | "scripts" | "social" | "images" | "storyboards" | "voiceovers";
+type Tab = "videos" | "projects" | "transcripts" | "scripts" | "social" | "images" | "storyboards" | "voiceovers";
 
 const TABS: Array<{ id: Tab; label: string }> = [
+  { id: "videos", label: "Videos & files" },
   { id: "projects", label: "Projects" },
   { id: "transcripts", label: "Transcripts" },
   { id: "scripts", label: "Scripts" },
@@ -33,6 +34,7 @@ export default function Library() {
   const [editingTitle, setEditingTitle] = useState("");
 
   const counts: Record<Tab, number> = {
+    videos: ws.videoJobs.length,
     projects: ws.projects.length,
     transcripts: ws.transcripts.length,
     scripts: ws.scripts.length,
@@ -46,6 +48,10 @@ export default function Library() {
   const filtered = useMemo(() => {
     const match = (text: string) => !q || text.toLowerCase().includes(q);
     switch (tab) {
+      case "videos":
+        return ws.videoJobs
+          .filter((job) => match(job.title) || match(job.sourceUrl ?? "") || match(job.author ?? ""))
+          .sort((a, b) => b.updatedAt - a.updatedAt);
       case "projects":
         return ws.projects.filter((p) => match(p.title) || match(p.sourceUrl ?? "")).sort((a, b) => b.updatedAt - a.updatedAt);
       case "transcripts":
@@ -140,6 +146,54 @@ export default function Library() {
           />
         ) : (
           <div className="grid gap-2 md:grid-cols-2 xl:grid-cols-3">
+            {tab === "videos" &&
+              (filtered as typeof ws.videoJobs).map((job) => (
+                <div key={job.id} className="rounded-xl border border-[#241a45] bg-[#080414]/60 p-2.5">
+                  <div className="flex items-start gap-2.5">
+                    <span className="h-12 w-16 shrink-0 overflow-hidden rounded-lg border border-white/10 bg-[linear-gradient(135deg,#3b1d78,#13265e)]">
+                      {job.thumbnail ? (
+                        <img src={job.thumbnail} alt="" loading="lazy" className="h-full w-full object-cover" />
+                      ) : (
+                        <span className="grid h-full w-full place-items-center text-[10px] font-bold text-white/70">
+                          {job.platform.slice(0, 2).toUpperCase()}
+                        </span>
+                      )}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-[12px] font-medium text-white">{job.title}</p>
+                      <p className="mt-0.5 text-[9.5px] text-[#8e86b1]">
+                        {PLATFORM_LABEL[job.platform]} · {job.coverage.percent}% coverage
+                        {job.duration ? ` · ${formatDuration(job.duration)}` : ""} · {timeAgo(job.updatedAt)}
+                      </p>
+                      <div className="mt-1 flex flex-wrap gap-1">
+                        {job.engine && <Badge tone="brand">{job.engine}</Badge>}
+                        {job.moments?.length ? <Badge tone="info">{job.moments.length} moments</Badge> : null}
+                        {job.sourceUrl ? <Badge tone="neutral">URL</Badge> : <Badge tone="neutral">Upload</Badge>}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="mt-1.5 flex gap-1">
+                    <Button size="sm" variant="ghost" onClick={() => navigate(`/intelligence?job=${encodeURIComponent(job.id)}`)}>
+                      Open
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="text-rose-300"
+                      onClick={() => {
+                        if (!confirm(`Delete “${job.title}” and its saved transcript?`)) return;
+                        mutateWorkspace((d) => {
+                          d.videoJobs = d.videoJobs.filter((x) => x.id !== job.id);
+                          d.transcripts = d.transcripts.filter((x) => x.id !== job.transcriptId);
+                        });
+                        toast.push("Video analysis deleted.", "info");
+                      }}
+                    >
+                      Delete
+                    </Button>
+                  </div>
+                </div>
+              ))}
             {tab === "projects" &&
               (filtered as typeof ws.projects).map((p) => (
                 <button

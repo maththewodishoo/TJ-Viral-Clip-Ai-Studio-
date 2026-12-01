@@ -11,6 +11,7 @@
  */
 
 export interface Env {
+  ASSETS?: { fetch(request: Request): Promise<Response> };
   DB?: D1Database;
   BUCKET?: R2Bucket;
   CACHE?: KVNamespace;
@@ -76,6 +77,63 @@ interface ChatBody {
   maxTokens?: number;
 }
 
+/* ------------------------------ Safety ------------------------------ */
+
+const PRIVATE_HOSTS = /^(localhost|.*\.localhost|0\.0\.0\.0|10\.|192\.168\.|169\.254\.|\[?::1\]?|.*\.local|metadata\.google\.internal)$/i;
+
+function isPrivateIpv4(host: string): boolean {
+  const match = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (!match) return false;
+  const a = Number(match[1]);
+  const b = Number(match[2]);
+  return (
+    a === 0 || a === 10 || a === 127 ||
+    (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) ||
+    (a === 100 && b >= 64 && b <= 127)
+  );
+}
+
+/**
+ * Reject URLs that could reach internal services, loopback, private ranges or
+ * cloud metadata endpoints. Extracted video URLs must also be http(s).
+ */
+function publicUrlProblem(raw: string): string | undefined {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return "That is not a valid URL.";
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") {
+    return "Only http(s) URLs can be processed.";
+  }
+  if (url.username || url.password) return "URLs with embedded credentials are not allowed.";
+  const host = url.hostname.toLowerCase();
+  if (PRIVATE_HOSTS.test(host) || isPrivateIpv4(host) || host.endsWith(".internal") || host.endsWith(".local")) {
+    return "Private, loopback and metadata addresses are blocked.";
+  }
+  if (!host.includes(".")) return "The host is not a public domain.";
+  return undefined;
+}
+
+/** Fixed-window rate limit backed by the optional KV binding. */
+async function rateLimited(request: Request, env: Env, limit = 30): Promise<boolean> {
+  if (!env.CACHE) return false;
+  const ip = request.headers.get("cf-connecting-ip") ?? request.headers.get("x-forwarded-for") ?? "unknown";
+  const minute = Math.floor(Date.now() / 60_000);
+  const key = `rl:${ip.split(",")[0].trim()}:${minute}`;
+  try {
+    const current = Number((await env.CACHE.get(key)) ?? "0");
+    if (current >= limit) return true;
+    await env.CACHE.put(key, String(current + 1), { expirationTtl: 90 });
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 function corsHeaders(env: Env): Record<string, string> {
   return {
     "access-control-allow-origin": env.ALLOWED_ORIGIN?.trim() || "*",
@@ -126,8 +184,8 @@ function providerKey(env: Env, provider: string): string | undefined {
   }
 }
 
-async function callGemini(key: string, body: ChatBody): Promise<string> {
-  const model = body.model || "gemini-2.5-flash";
+async function callGemini(key: string, body: ChatBody, env?: Env): Promise<string> {
+  const model = body.model || env?.DEFAULT_MODEL || "gemini-flash-latest";
   const res = await fetch(
     `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`,
     {
@@ -177,10 +235,11 @@ async function handleChat(request: Request, env: Env): Promise<Response> {
   const key = providerKey(env, provider);
   if (!key) return json({ error: `No ${provider} secret configured on this Worker.` }, 400, env);
   if (!body.prompt) return json({ error: "prompt is required" }, 400, env);
+  if (body.prompt.length > 300_000) return json({ error: "prompt is too large." }, 413, env);
   try {
     let text = "";
     if (provider === "gemini") {
-      text = await callGemini(key, body);
+      text = await callGemini(key, body, env);
     } else if (provider === "anthropic") {
       const res = await fetch("https://api.anthropic.com/v1/messages", {
         method: "POST",
@@ -234,7 +293,7 @@ async function handleTranscribe(request: Request, env: Env): Promise<Response> {
     const base64 = base64FromBuffer(buffer);
     try {
       const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(key)}`,
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(env.DEFAULT_MODEL || "gemini-flash-latest")}:generateContent?key=${encodeURIComponent(key)}`,
         {
           method: "POST",
           headers: { "content-type": "application/json" },
@@ -383,6 +442,11 @@ async function handleClips(request: Request, env: Env): Promise<Response> {
   if (typeof body.start !== "number" || typeof body.end !== "number" || body.end <= body.start) {
     return json({ error: "Valid start and end timestamps are required." }, 400, env);
   }
+  if (body.sourceUrl) {
+    const urlProblem = publicUrlProblem(body.sourceUrl);
+    if (urlProblem) return json({ error: urlProblem }, 400, env);
+  }
+  if (body.end - body.start > 300) return json({ error: "Clips are limited to 5 minutes." }, 400, env);
   try {
     const res = await fetch(`${env.PROCESSOR_URL.replace(/\/+$/, "")}/render`, {
       method: "POST",
@@ -454,6 +518,10 @@ async function handleModels(request: Request, env: Env, url: URL): Promise<Respo
  * that keeps PROCESSOR_TOKEN out of the browser.
  */
 async function handleVideoAnalyse(request: Request, env: Env): Promise<Response> {
+  const body = await readJson<{ url?: string; maxSeconds?: number; transcribe?: boolean }>(request);
+  if (!body.url) return json({ error: "url is required" }, 400, env);
+  const urlProblem = publicUrlProblem(body.url);
+  if (urlProblem) return json({ error: urlProblem }, 400, env);
   if (!env.PROCESSOR_URL) {
     return json(
       {
@@ -465,8 +533,6 @@ async function handleVideoAnalyse(request: Request, env: Env): Promise<Response>
       env,
     );
   }
-  const body = await readJson<{ url?: string; maxSeconds?: number; transcribe?: boolean }>(request);
-  if (!body.url) return json({ error: "url is required" }, 400, env);
   try {
     const res = await fetch(`${env.PROCESSOR_URL.replace(/\/+$/, "")}/analyse`, {
       method: "POST",
@@ -523,8 +589,17 @@ export default {
       );
     }
 
+    if (env.ASSETS && !url.pathname.startsWith("/api/") && (request.method === "GET" || request.method === "HEAD")) {
+      const asset = await env.ASSETS.fetch(request);
+      if (asset.status !== 404) return asset;
+      return env.ASSETS.fetch(new Request(new URL("/", url), request));
+    }
+
     if (url.pathname.startsWith("/api/") && !authorised(request, env)) {
       return json({ error: "Unauthorized" }, 401, env);
+    }
+    if (url.pathname.startsWith("/api/") && (await rateLimited(request, env))) {
+      return json({ error: "Too many requests. Try again in a minute." }, 429, env);
     }
 
     try {
@@ -545,6 +620,7 @@ export default {
           env,
         );
       }
+      if (env.ASSETS) return env.ASSETS.fetch(request);
       return json({ error: "Not found" }, 404, env);
     } catch (err) {
       return json({ error: err instanceof Error ? err.message : "Worker error" }, 500, env);

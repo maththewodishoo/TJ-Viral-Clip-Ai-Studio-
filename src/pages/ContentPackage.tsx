@@ -19,9 +19,10 @@ import { useToast } from "@/components/ui/toast";
 import { ProviderHint } from "@/components/ProviderHint";
 import { CoverageBar } from "@/components/app/CoverageBar";
 import { parsePastedTranscript } from "@/lib/srt";
-import { BATTLE_DIMENSIONS, buildPackageText, generateContentPackage } from "@/lib/content";
+import { BATTLE_DIMENSIONS, buildPackageText, generateContentPackage, PACKAGE_PLATFORMS } from "@/lib/content";
 import { upsertPackage, useSettings, useWorkspace } from "@/lib/store";
 import { formatDuration, timeAgo } from "@/lib/utils";
+import { momentLabel } from "@/lib/moments";
 import type { ContentPackage, TranscriptSegment } from "@/lib/types";
 
 export default function ContentPackagePage() {
@@ -47,7 +48,7 @@ export default function ContentPackagePage() {
   const [pkg, setPkg] = useState<ContentPackage | null>(existingPackage ?? ws.packages[0] ?? null);
   const [busy, setBusy] = useState(false);
   const [stage, setStage] = useState("");
-  const [progress, setProgress] = useState({ step: 0, total: 5 });
+  const [progress, setProgress] = useState({ step: 0, total: 6 });
   const [warnings, setWarnings] = useState<string[]>([]);
 
   const selectedJob = jobsWithTranscripts.find((job) => job.id === jobId) ?? null;
@@ -90,6 +91,7 @@ export default function ContentPackagePage() {
           duration: source.duration,
           segments: source.segments,
           coverage: selectedJob?.coverage,
+          moments: selectedJob?.moments ?? pkg?.moments,
         },
         {
           cloudApiBase: settings.cloudApiBase,
@@ -119,7 +121,7 @@ export default function ContentPackagePage() {
       <PageHeader
         icon={<Package size={18} />}
         title="Complete Content Package"
-        description="Fifteen copy-ready assets from one video: transcript, improved script, battle report, 30s and 45s scripts, scenes, image and video prompts, voiceover notes, captions, hashtags and CTA."
+        description="Every copy-ready asset from one video: transcript, improved script, battle report, 15/30/45/60/90-second scripts, moments, scenes, image and video prompts, captions, hashtags, platform descriptions and CTA."
         actions={
           pkg ? (
             <Button
@@ -216,8 +218,8 @@ export default function ContentPackagePage() {
               />
             </div>
             <p className="mt-1 text-[9.5px] text-[#7f90b9]">
-              Five AI calls: rewrite, battle, timed scripts, scene prompts, hooks/metadata. Each uses your connected
-              provider quota.
+              Multiple AI calls: rewrite, battle, short-form scripts, scene prompts, hooks and per-platform
+              descriptions. Each one spends your connected provider's quota.
             </p>
           </div>
         )}
@@ -290,14 +292,14 @@ export default function ContentPackagePage() {
           </Panel>
 
           <section className="grid gap-3 lg:grid-cols-2">
-            <CopyBlock title="1 · Original transcript" text={pkg.transcript} hint="Timestamped as analysed" />
-            <CopyBlock title="2 · Original script" text={pkg.originalScript} hint="What the video actually says" />
+            <CopyBlock title="Original transcript" text={pkg.transcript} hint="Timestamped as analysed" />
+            <CopyBlock title="Original script" text={pkg.originalScript} hint="What the video actually says" />
           </section>
 
           <Panel className="p-3.5">
             <SectionHeader
               icon={<FileText size={15} />}
-              title="3 · Improved script"
+              title="Improved script"
               subtitle={`Audience: ${pkg.improvedScript.audience}`}
               right={<CopyButton text={pkg.improvedScript.fullText} label="Copy script" />}
             />
@@ -324,7 +326,7 @@ export default function ContentPackagePage() {
           <Panel className="p-3.5">
             <SectionHeader
               icon={<Sparkles size={15} />}
-              title="4 · Alternative hooks"
+              title="Alternative hooks"
               subtitle={`${pkg.hooks.length} options`}
               right={<CopyButton text={pkg.hooks.map((hook, i) => `${i + 1}. ${hook.hook}`).join("\n")} label="Copy all hooks" />}
             />
@@ -342,6 +344,46 @@ export default function ContentPackagePage() {
               ))}
             </ul>
           </Panel>
+
+          {pkg.moments && pkg.moments.length > 0 && (
+            <Panel className="p-3.5">
+              <SectionHeader
+                icon={<Sparkles size={15} />}
+                title="Key moments & clip candidates"
+                subtitle="Transcript-derived beats are labelled; AI judgements are separate. No invented engagement numbers."
+                right={
+                  <CopyButton
+                    text={pkg.moments
+                      .map(
+                        (moment) =>
+                          `[${Math.floor(moment.start / 60)}:${String(Math.floor(moment.start % 60)).padStart(2, "0")}] ${momentLabel(moment.kind)}\n"${moment.quote}"\n${moment.why}`,
+                      )
+                      .join("\n\n")}
+                    label="Copy all moments"
+                  />
+                }
+              />
+              <ul className="mt-2 space-y-1.5">
+                {pkg.moments.map((moment) => (
+                  <li key={moment.id} className="rounded-lg border border-[#1d2f58] bg-[#081430]/70 p-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <span className="font-mono text-[9.5px] font-bold text-[#6f9bd8]">
+                          {formatDuration(moment.start)}–{formatDuration(moment.end)}
+                        </span>{" "}
+                        <Badge tone={moment.kind === "clip" ? "brand" : moment.source === "ai" ? "info" : "neutral"}>
+                          {momentLabel(moment.kind)}
+                        </Badge>
+                        <p className="mt-1 text-[11.5px] leading-relaxed text-[#d6e2fb]">“{moment.quote}”</p>
+                        <p className="mt-0.5 text-[10px] leading-snug text-[#8598bf]">{moment.why}</p>
+                      </div>
+                      <CopyButton text={`${moment.quote}\n${moment.why}`} label="Copy" size="xs" />
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </Panel>
+          )}
 
           <section className="grid gap-3 lg:grid-cols-2">
             {pkg.timed.map((script) => (
@@ -373,7 +415,7 @@ export default function ContentPackagePage() {
           </section>
 
           <Panel className="p-3.5">
-            <SectionHeader icon={<Package size={15} />} title="7 · Viral comparison report" subtitle={pkg.battle.disclaimer} />
+            <SectionHeader icon={<Package size={15} />} title="Viral comparison report" subtitle={pkg.battle.disclaimer} />
             <div className="mt-2 grid grid-cols-2 gap-2">
               <div className="rounded-lg border border-[#2a3a63] bg-[#0a1734]/80 p-2 text-center">
                 <p className="text-[9px] uppercase tracking-wide text-[#93a7cf]">Original</p>
@@ -407,7 +449,7 @@ export default function ContentPackagePage() {
           <Panel className="p-3.5" id="scenes">
             <SectionHeader
               icon={<ImageIcon size={15} />}
-              title="8 · Scene-by-scene breakdown"
+              title="Scene-by-scene breakdown"
               subtitle={`${pkg.scenes.length} scenes with matched narration, image and video prompts`}
               right={
                 <CopyButton
@@ -432,7 +474,7 @@ export default function ContentPackagePage() {
 
           <section id="image-prompts" className="space-y-2">
             <div className="flex items-center justify-between">
-              <h2 className="text-[13px] font-bold uppercase tracking-wide text-[#8fb4ff]">9 · Image generation prompts</h2>
+              <h2 className="text-[13px] font-bold uppercase tracking-wide text-[#8fb4ff]">Image generation prompts</h2>
               <CopyButton
                 text={pkg.scenes.map((scene) => `Scene ${scene.index}:\n${scene.image.text}`).join("\n\n")}
                 label="Copy all image prompts"
@@ -455,7 +497,7 @@ export default function ContentPackagePage() {
 
           <section id="video-prompts" className="space-y-2">
             <div className="flex items-center justify-between">
-              <h2 className="text-[13px] font-bold uppercase tracking-wide text-[#8fb4ff]">10 · Video generation prompts</h2>
+              <h2 className="text-[13px] font-bold uppercase tracking-wide text-[#8fb4ff]">Video generation prompts</h2>
               <CopyButton
                 text={pkg.scenes.map((scene) => `Scene ${scene.index}:\n${scene.video.text}`).join("\n\n")}
                 label="Copy all video prompts"
@@ -475,12 +517,47 @@ export default function ContentPackagePage() {
           </section>
 
           <section className="grid gap-3 lg:grid-cols-2">
-            <CopyBlock title="11 · Voiceover instructions" text={pkg.voiceoverNotes} />
-            <CopyBlock title="12 · Captions" text={pkg.captions} />
-            <CopyBlock title="13 · Hashtags" text={pkg.hashtags.join(" ")} />
-            <CopyBlock title="14 · Social description" text={pkg.description} />
-            <CopyBlock title="15 · Call to action" text={pkg.cta} className="lg:col-span-2" />
+            <CopyBlock title="Voiceover instructions" text={pkg.voiceoverNotes} />
+            <CopyBlock title="Captions" text={pkg.captions} />
+            <CopyBlock title="Hashtags" text={pkg.hashtags.join(" ")} />
+            <CopyBlock title="Social description" text={pkg.description} />
+            <CopyBlock title="Call to action" text={pkg.cta} className="lg:col-span-2" />
           </section>
+
+          {pkg.platformDescriptions && Object.keys(pkg.platformDescriptions).length > 0 && (
+            <Panel className="p-3.5">
+              <SectionHeader
+                icon={<Rocket size={15} />}
+                title="Platform descriptions"
+                subtitle="Written to each platform's conventions"
+                right={
+                  <CopyButton
+                    text={PACKAGE_PLATFORMS.filter((platform) => pkg.platformDescriptions?.[platform.id])
+                      .map((platform) => `${platform.label}:\n${pkg.platformDescriptions?.[platform.id]}`)
+                      .join("\n\n")}
+                    label="Copy all"
+                  />
+                }
+              />
+              <ul className="mt-2 space-y-1.5">
+                {PACKAGE_PLATFORMS.map((platform) => {
+                  const description = pkg.platformDescriptions?.[platform.id];
+                  if (!description) return null;
+                  return (
+                    <li key={platform.id} className="rounded-lg border border-[#1d2f58] bg-[#081430]/70 p-2">
+                      <div className="flex items-center justify-between">
+                        <p className="text-[10px] font-bold uppercase tracking-wide text-[#8fb4ff]">{platform.label}</p>
+                        <CopyButton text={description} label="Copy" size="xs" />
+                      </div>
+                      <p className="mt-0.5 whitespace-pre-wrap text-[11px] leading-relaxed text-[#d6e2fb]">
+                        {description}
+                      </p>
+                    </li>
+                  );
+                })}
+              </ul>
+            </Panel>
+          )}
 
           <div className="flex justify-center pb-2">
             <Button variant="primary" size="lg" onClick={() => void copy(packageText, "Complete content package")}>

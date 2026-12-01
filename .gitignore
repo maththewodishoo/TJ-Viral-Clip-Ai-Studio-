@@ -54,3 +54,9 @@ tmp-screens/
 # Python bytecode
 __pycache__/
 *.pyc
+
+# Worker bundles and Sites deploy scratch
+worker-build/
+.sites-worker/
+.sites-wrangler.jsonc
+.sites-preview.jsonc

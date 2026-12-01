@@ -223,6 +223,20 @@ export interface SceneDetection {
   label: string;
 }
 
+export type MomentKind = "hook" | "statement" | "emotion" | "question" | "surprise" | "conclusion" | "clip";
+
+export interface ViralMoment {
+  id: string;
+  start: number;
+  end: number;
+  kind: MomentKind;
+  quote: string;
+  why: string;
+  /** "transcript" = found in the real transcript; "ai" = model judgement. */
+  source: "transcript" | "ai";
+  score: number;
+}
+
 export interface VideoJob {
   id: string;
   title: string;
@@ -234,6 +248,9 @@ export interface VideoJob {
   coverage: VideoCoverage;
   transcriptId?: string;
   scenes?: SceneDetection[];
+  moments?: ViralMoment[];
+  /** Which engine produced the analysis. */
+  engine?: "gemini" | "processor" | "upload" | "transcript";
   frames?: FrameSample[];
   summary?: string;
   provider?: string;
@@ -297,7 +314,7 @@ export interface TimedScene {
 }
 
 export interface TimedScript {
-  seconds: 30 | 45;
+  seconds: number;
   hook: string;
   narration: string;
   scenes: TimedScene[];
@@ -355,6 +372,9 @@ export interface ContentPackage {
   captions: string;
   hashtags: string[];
   description: string;
+  /** Platform-specific descriptions keyed by platform id. */
+  platformDescriptions?: Record<string, string>;
+  moments?: ViralMoment[];
   cta: string;
   coverage?: VideoCoverage;
   createdAt: number;

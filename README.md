@@ -84,27 +84,44 @@ Then **Settings → Video processing service URL** = `http://localhost:8000`.
 Read [services/processor/README.md](services/processor/README.md) for the JSON contract, Docker
 file, free hosting options and limits.
 
-Without it you can still attach a transcript (paste, SRT/VTT, upload, or a saved transcript) and
-the app computes speech-level coverage with the method labelled honestly.
+You do not need the processor for YouTube or direct video links: Gemini video understanding reads
+them natively. Uploads are decoded in the browser (audio → Whisper-compatible API, frames → scene
+detection). The processor is only required for TikTok / Instagram / Facebook / X, whose pages cannot
+be extracted from a Worker or the browser.
+
+Without any engine you can still attach a transcript (paste, SRT/VTT, or a saved transcript) and the
+app computes speech-level coverage with the method labelled honestly.
 
 ## Video intelligence pipeline
 
+The app picks the strongest engine that is actually available, and tells you which one ran:
+
+| Source | Engine | What happens | Cost |
+| --- | --- | --- | --- |
+| YouTube link | **Gemini video understanding** | The browser sends the public URL as `file_data.file_uri`; Gemini watches video + audio and returns transcript spans, scenes, moments and a summary | Gemini free tier (quotas apply) |
+| Direct `.mp4`/`.webm`/`.mov` URL | **Gemini video understanding** | Same path, ≤15 MB public HTTPS files | Gemini free tier |
+| Uploaded video/audio | **Browser + Whisper** | WebAudio decodes → 16 kHz mono WAV → Groq/OpenAI-compatible Whisper (or Gemini inline); `<canvas>` samples frames for scene cuts | provider free tier |
+| TikTok / Instagram / Facebook / X | **Your processor** (optional) | yt-dlp + FFmpeg + faster-whisper service you host | your host |
+| Anything | **Transcript paste** | SRT/VTT/timestamped/plain text; timings spread evenly and labelled approximate | free |
+
 ```
-URL ─┬─ oEmbed metadata ─────────────────────────────── title · thumbnail · author
-     └─ processor ─ yt-dlp download ─ FFmpeg audio ─┬─ native captions? use them
-                                                    └─ else faster-whisper
-                       ├─ FFmpeg scene detection
-                       ├─ FFmpeg frame sampling
-                       └─ coverage = union(transcript ranges) / duration
+URL ─┬─ oEmbed metadata ─────────────────────────── title · thumbnail · author
+     ├─ Gemini video ────────────────────────────── transcript spans · scenes · moments · summary
+     ├─ browser upload ─ WebAudio WAV → Whisper ─┬─ transcript
+     │                   canvas frames ──────────┴─ scene cuts
+     └─ processor ─ yt-dlp ─ FFmpeg ─ Whisper ───── transcript + scene timestamps
                               ↓
-        transcript · scenes · frames · coverage ─→ AI summary · chat with timestamps
+        coverage = union(transcript ranges) / duration  (method + warnings shown)
                               ↓
-   rewrite → battle (9 dimensions) → 30s/45s → scene prompts → hooks/metadata → package
+   moments (transcript heuristics ∪ AI judgement, labelled) → AI summary → chat with timestamps
+                              ↓
+   rewrite → battle (9 dimensions) → 15/30/45/60/90s → scene prompts → hooks + platform copy → package
 ```
 
 Cloudflare Workers cannot execute Python, FFmpeg or GPU work. That is why the processor is a
 separate HTTP service and why the Worker exposes it as an authenticated proxy
-(`POST /api/video/analyse`) instead of pretending to run it.
+(`POST /api/video/analyse`) instead of pretending to run it. Gemini native video removes the
+processor requirement for YouTube and direct files.
 
 ## Free-first providers and infrastructure
 
@@ -129,7 +146,10 @@ src/
     layout/ ui/           shell, primitives, copy buttons, toasts
   lib/
     intelligence.ts       coverage maths, processor client, video chat, summaries
-    content.ts            rewrite, battle scoring, 30/45s scripts, scene prompts, package builder
+    gemini.ts             native video understanding (model discovery, URL/SSRF rules, analysis)
+    media.ts              WebAudio decode → WAV, frame sampling, scene-cut detection
+    moments.ts            transcript-grounded moment scoring + merge with AI moments
+    content.ts            rewrite, battle scoring, 15/30/45/60/90s scripts, platform copy, package
     ai.ts                 provider gateway (chat, transcription, image, speech)
     providers.ts          provider catalogue + local connection storage
     models.ts             real model discovery + free-tier detection
@@ -157,6 +177,9 @@ Mobile tabs: Home · History · AI Models · API · More.
 
 - Local-first: workspace data and keys stay in this browser; exports exclude API keys.
 - URLs are validated against an allowlist of platform hosts; lookalike domains are rejected.
+- Video URLs are never fetched from the browser directly. The Worker rejects loopback, private,
+  link-local (`169.254.x`), CGNAT and `*.internal` hosts before calling a processor (SSRF guard).
+- Optional KV rate limiting (30 requests/minute/IP) protects AI and proxy routes when `CACHE` is bound.
 - Uploads are size-checked and type-checked; AI output is parsed defensively.
 - Worker routes support `API_AUTH_TOKEN`, a restricted `ALLOWED_ORIGIN`, and keep
   `PROCESSOR_TOKEN` server-side.
@@ -164,9 +187,16 @@ Mobile tabs: Home · History · AI Models · API · More.
 
 ## Deployment
 
-See [DEPLOYMENT.md](DEPLOYMENT.md): Cloudflare config, D1 migrations (apply `0002` too), secrets,
-R2/KV bindings, the processor contract and the post-deploy checklist. Nothing is deployed from this
-repository without your Cloudflare account.
+The app is a static SPA and runs entirely without a backend (`bun run dev`). For a public URL:
+
+- **Cloudflare Workers + static assets**: see [DEPLOYMENT.md](DEPLOYMENT.md) — D1 migrations
+  (`0001`, `0002`), secrets, R2/KV bindings, processor contract, post-deploy checklist.
+- **Any static host** (Cloudflare Pages, GitHub Pages, Netlify): `bun run build`, upload `dist/`.
+  `public/_headers` and the SPA fallback keep deep links and the service worker correct.
+
+AI keys are entered in **Settings → AI Providers** by each user; they are stored in that browser's
+localStorage and sent directly to the provider. A Worker can instead hold keys server-side — deploy
+it with `API_AUTH_TOKEN`, set the provider secrets and point Settings at the Worker URL.
 
 ## Open-source credits
 
@@ -179,8 +209,12 @@ yt-dlp, FFmpeg and faster-whisper are invoked, not vendored, and keep their own 
 
 - TikTok/Instagram/X often require cookies for download; DRM/private/age-gated videos cannot be
   processed and the app says so.
-- Vision-level analysis depends on frame descriptions; the default package is transcript-grounded.
-  Gemini native video understanding is not wired to a server-side upload path yet.
+- Gemini video understanding is in preview: availability, supported URL types, 8-hour/day free
+  YouTube limit and model names can change. Models are discovered at runtime, never hard-coded.
+- Browser decoding depends on codecs the browser supports (MP4/H.264 is safest); unsupported
+  containers must go through the processor.
+- Moments are transcript heuristics plus AI judgement. They are not engagement predictions and the
+  app never invents views, watch time or virality scores.
 - Multi-device sync, accounts and team isolation require the Worker plus an auth layer.
 - The visual language follows the supplied reference; it is an original implementation, not a pixel
   copy, and was reviewed on a phone-sized viewport only.

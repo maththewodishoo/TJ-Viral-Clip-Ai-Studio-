@@ -40,13 +40,11 @@ export const PROVIDERS: ProviderDef[] = [
     features: ["text", "analysis", "transcription", "image"],
     freeTier: "Free API key from Google AI Studio. Free tier has per-minute and per-day request limits.",
     models: [
-      "gemini-2.5-flash",
-      "gemini-2.5-flash-lite",
-      "gemini-2.5-pro",
-      "gemini-2.0-flash",
-      "gemini-2.5-flash-image",
+      "gemini-flash-latest",
+      "gemini-flash-lite-latest",
+      "gemini-pro-latest",
     ],
-    defaultModel: "gemini-2.5-flash",
+    defaultModel: "gemini-flash-latest",
     baseUrl: "https://generativelanguage.googleapis.com/v1beta",
     keyPrefix: "AIza",
     notes:

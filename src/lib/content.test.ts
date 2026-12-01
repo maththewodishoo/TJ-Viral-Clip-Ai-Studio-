@@ -140,12 +140,53 @@ describe("buildPackageText", () => {
     createdAt: 0,
   };
 
-  it("labels all fifteen deliverable sections", () => {
+  it("numbers every deliverable section in order", () => {
     const text = buildPackageText(pkg);
     expect(text).toContain("1. ORIGINAL TRANSCRIPT");
-    expect(text).toContain("15. CALL TO ACTION");
+    expect(text).toContain("2. ORIGINAL SCRIPT");
+    expect(text).toContain("3. IMPROVED SCRIPT");
+    const numbers = [...text.matchAll(/\n(\d+)\. [A-Z][A-Z ’'&()\-]+\n/g)].map((match) => Number(match[1]));
+    expect(numbers).toEqual(numbers.map((_, index) => index + 1));
     expect(text).toContain("Original score: 68/100");
     expect(text).toContain("AI-improved score: 82/100");
     expect(text).toContain("Stronger version: AI-improved script");
+    expect(text).toContain("CALL TO ACTION");
+  });
+
+  it("includes timed scripts, moments and platform descriptions when present", () => {
+    const rich: ContentPackage = {
+      ...pkg,
+      moments: [
+        {
+          id: "m1",
+          start: 12,
+          end: 20,
+          kind: "hook",
+          quote: "Most people get this wrong.",
+          why: "Curiosity trigger.",
+          source: "transcript",
+          score: 80,
+        },
+      ],
+      platformDescriptions: { tiktok: "Punchy TikTok copy #video", instagram: "Instagram copy" },
+      timed: [15, 30, 45, 60, 90].map((seconds) => ({
+        seconds,
+        hook: `${seconds}s hook`,
+        narration: "Short narration.",
+        scenes: [],
+        ending: "End.",
+        cta: "Follow.",
+        wordCount: 3,
+        estimatedSeconds: 1,
+        fullText: `${seconds}-SECOND SCRIPT`,
+      })),
+    };
+    const text = buildPackageText(rich);
+    expect(text).toContain("15-SECOND SCRIPT");
+    expect(text).toContain("90-SECOND SCRIPT");
+    expect(text).toContain("KEY MOMENTS");
+    expect(text).toContain("[00:12-00:20] Hook (transcript)");
+    expect(text).toContain("PLATFORM DESCRIPTIONS");
+    expect(text).toContain("TikTok:\nPunchy TikTok copy #video");
   });
 });

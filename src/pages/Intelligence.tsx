@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
   AlertTriangle,
@@ -7,6 +7,7 @@ import {
   Cpu,
   FileAudio,
   FileText,
+  Film,
   Globe,
   Loader2,
   MessageSquare,
@@ -14,6 +15,7 @@ import {
   Send,
   Sparkles,
   Upload,
+  Video,
   Wand2,
 } from "lucide-react";
 import { PageHeader } from "@/components/layout/AppShell";
@@ -34,10 +36,27 @@ import {
   transcriptionCoverage,
   type ProcessorCapabilities,
 } from "@/lib/intelligence";
+import {
+  analyseVideoWithGemini,
+  askAboutVideoUrl,
+  canonicalGeminiVideoUrl,
+  geminiConnection,
+  geminiVideoSupport,
+} from "@/lib/gemini";
+import { detectSceneCuts, extractAudioFromFile, sampleVideoFrames } from "@/lib/media";
+import { detectTranscriptMoments, mergeMoments, momentLabel } from "@/lib/moments";
+import { transcribeMedia } from "@/lib/ai";
 import { parsePastedTranscript } from "@/lib/srt";
 import { mutateWorkspace, upsertVideoJob, useSettings, useWorkspace } from "@/lib/store";
 import { formatDuration, uid } from "@/lib/utils";
-import type { TranscriptSegment, VideoCoverage, VideoJob, VideoMeta } from "@/lib/types";
+import type {
+  SceneDetection,
+  TranscriptSegment,
+  VideoCoverage,
+  VideoJob,
+  VideoMeta,
+  ViralMoment,
+} from "@/lib/types";
 
 interface ChatMessage {
   role: "user" | "assistant";
@@ -45,17 +64,20 @@ interface ChatMessage {
   provider?: string;
 }
 
+type Engine = "gemini" | "processor" | "upload" | "transcript";
+
 export default function Intelligence() {
   const [params] = useSearchParams();
   const ws = useWorkspace();
   const settings = useSettings();
   const toast = useToast();
   const navigate = useNavigate();
+  const uploadRef = useRef<HTMLInputElement>(null);
 
   const initialJob = useMemo(() => {
     const id = params.get("job");
     return id ? ws.videoJobs.find((item) => item.id === id) ?? null : null;
-    // Intentionally read once on mount; later updates come from local state.
+    // Read once on mount; later updates come from local state.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -78,6 +100,9 @@ export default function Intelligence() {
   });
   const [coverage, setCoverage] = useState<VideoCoverage | null>(initialJob?.coverage ?? null);
   const [summary, setSummary] = useState(initialJob?.summary ?? "");
+  const [scenes, setScenes] = useState<SceneDetection[]>(initialJob?.scenes ?? []);
+  const [moments, setMoments] = useState<ViralMoment[]>(initialJob?.moments ?? []);
+  const [engine, setEngine] = useState<Engine | undefined>(initialJob?.engine);
   const [busy, setBusy] = useState(false);
   const [stage, setStage] = useState("");
   const [error, setError] = useState("");
@@ -89,6 +114,7 @@ export default function Intelligence() {
   const [question, setQuestion] = useState("");
   const [asking, setAsking] = useState(false);
   const [savedTranscriptId, setSavedTranscriptId] = useState(initialJob?.transcriptId);
+  const [engineNote, setEngineNote] = useState("");
 
   useEffect(() => {
     let cancelled = false;
@@ -107,37 +133,41 @@ export default function Intelligence() {
   const persistJob = useCallback(
     (next: {
       title: string;
-      sourceUrl: string;
+      sourceUrl?: string;
       platform: VideoJob["platform"];
       thumbnail?: string;
       author?: string;
       duration?: number;
       coverage: VideoCoverage;
-      scenes?: VideoJob["scenes"];
+      scenes?: SceneDetection[];
+      moments?: ViralMoment[];
       summary?: string;
       provider?: string;
+      engine: Engine;
     }) => {
-      const existing = ws.videoJobs.find((item) => item.sourceUrl === next.sourceUrl);
-      const transcriptId = uid("tr");
+      const existing = next.sourceUrl ? ws.videoJobs.find((item) => item.sourceUrl === next.sourceUrl) : undefined;
+      const transcriptId = existing?.transcriptId ?? uid("tr");
       const created: VideoJob = {
         id: existing?.id ?? uid("job"),
         title: next.title,
-        sourceUrl: next.sourceUrl,
+        sourceUrl: next.sourceUrl ?? "",
         platform: next.platform,
         thumbnail: next.thumbnail,
         author: next.author,
         duration: next.duration,
         coverage: next.coverage,
         scenes: next.scenes,
+        moments: next.moments,
         summary: next.summary,
         provider: next.provider,
+        engine: next.engine,
         processorUrl: settings.processorUrl || undefined,
         transcriptId,
         createdAt: existing?.createdAt ?? Date.now(),
         updatedAt: Date.now(),
       };
       mutateWorkspace((draft) => {
-        draft.transcripts.unshift({
+        const row = {
           id: transcriptId,
           title: next.title,
           segments,
@@ -145,7 +175,10 @@ export default function Intelligence() {
           duration: next.duration,
           provider: next.provider ?? next.coverage.method,
           createdAt: Date.now(),
-        });
+        };
+        const index = draft.transcripts.findIndex((item) => item.id === transcriptId);
+        if (index >= 0) draft.transcripts[index] = row;
+        else draft.transcripts.unshift(row);
         draft.transcripts = draft.transcripts.slice(0, 200);
       });
       setSavedTranscriptId(transcriptId);
@@ -156,20 +189,6 @@ export default function Intelligence() {
     [segments, settings.processorUrl, ws.videoJobs],
   );
 
-  const summarise = useCallback(
-    async (segs: TranscriptSegment[], info: { title: string; duration?: number }, cov: VideoCoverage) => {
-      if (!segs.length) return "";
-      try {
-        const result = await summariseVideo(segs, { ...info, coverage: cov }, { cloudApiBase: settings.cloudApiBase });
-        return result.summary;
-      } catch (err) {
-        toast.push(`Summary skipped: ${err instanceof Error ? err.message : "AI unavailable"}`, "error");
-        return "";
-      }
-    },
-    [settings.cloudApiBase, toast],
-  );
-
   const analyse = useCallback(
     async (rawUrl: string) => {
       const parsed = parseVideoUrl(rawUrl);
@@ -178,11 +197,18 @@ export default function Intelligence() {
         return;
       }
       const sourceUrl = parsed.normalized ?? rawUrl;
+      const support = geminiVideoSupport(sourceUrl);
+      const geminiReady = Boolean(geminiConnection());
+
       setBusy(true);
       setError("");
       setProcessorError("");
+      setEngineNote("");
       setSummary("");
+      setScenes([]);
+      setMoments([]);
       setChat([]);
+
       try {
         setStage("Fetching public metadata");
         const fetched: VideoMeta = await fetchVideoMetadata(sourceUrl).catch(() => ({
@@ -194,10 +220,44 @@ export default function Intelligence() {
 
         let segs: TranscriptSegment[] = [];
         let cov: VideoCoverage | null = null;
-        let scenes: VideoJob["scenes"];
+        let sceneList: SceneDetection[] = [];
+        let momentList: ViralMoment[] = [];
+        let summaryText = "";
+        let usedEngine: Engine | undefined;
+        let providerLabel = "";
 
-        if (settings.processorUrl) {
-          setStage("Downloading and processing (yt-dlp + FFmpeg + Whisper)");
+        // 1. Gemini native video understanding: no server, no download.
+        if (support.supported && geminiReady) {
+          try {
+            const { analysis, coverage: geminiCoverage, provider } = await analyseVideoWithGemini({
+              url: sourceUrl,
+              onStatus: setStage,
+            });
+            segs = analysis.segments;
+            cov = geminiCoverage;
+            sceneList = analysis.scenes;
+            momentList = mergeMoments(detectTranscriptMoments(segs), analysis.moments);
+            summaryText = analysis.summary ?? "";
+            usedEngine = "gemini";
+            providerLabel = provider;
+            if (analysis.title && fetched.title.endsWith("video")) fetched.title = analysis.title;
+            if (analysis.durationSeconds) fetched.duration = analysis.durationSeconds;
+            setMeta({ ...fetched });
+            setEngineNote(
+              `Gemini watched the video directly (${analysis.model}). ${analysis.moments.length} visual beats and ${analysis.segments.length} transcript segments.`,
+            );
+          } catch (err) {
+            const message = err instanceof Error ? err.message : "Gemini could not read this video.";
+            setEngineNote(message);
+            toast.push(`Gemini: ${message}`, "error");
+          }
+        } else if (geminiReady && !support.supported) {
+          setEngineNote(support.reason ?? "This link needs the upload path.");
+        }
+
+        // 2. Optional external processor (yt-dlp + FFmpeg + Whisper).
+        if (!segs.length && settings.processorUrl) {
+          setStage("Downloading and processing on your service");
           try {
             const { result, coverage: processorCoverage } = await analyseWithProcessor({
               base: settings.processorUrl,
@@ -205,7 +265,9 @@ export default function Intelligence() {
             });
             segs = result.captions?.segments ?? [];
             cov = processorCoverage;
-            scenes = result.scenes;
+            sceneList = result.scenes ?? [];
+            motionMoments(sceneList, momentList);
+            usedEngine = "processor";
             if (result.source?.title) fetched.title = result.source.title;
             if (result.source?.duration) fetched.duration = result.source.duration;
             if (result.source?.thumbnail) fetched.thumbnail = result.source.thumbnail;
@@ -214,28 +276,42 @@ export default function Intelligence() {
           } catch (err) {
             const message = err instanceof Error ? err.message : "Processing failed.";
             setProcessorError(message);
-            toast.push(message, "error");
           }
         }
 
+        // 3. A transcript we already have for this URL.
         if (!segs.length) {
           const saved = ws.transcripts.find((t) => t.sourceUrl === sourceUrl);
           if (saved) {
             segs = saved.segments;
             cov = transcriptionCoverage(segs, fetched.duration ?? saved.duration, "Saved transcript");
+            usedEngine = "transcript";
             setSavedTranscriptId(saved.id);
           }
         }
 
-        setSegments(segs);
-        setCoverage(cov);
+        if (usedEngine === "processor" && segs.length && !summaryText) {
+          setStage("Summarising what the video actually contains");
+          summaryText = await summariseVideo(segs, { title: fetched.title, duration: fetched.duration, coverage: cov! }, {
+            cloudApiBase: settings.cloudApiBase,
+          })
+            .then((result) => result.summary)
+            .catch((err: unknown) => {
+              toast.push(`Summary skipped: ${err instanceof Error ? err.message : "AI unavailable"}`, "error");
+              return "";
+            });
+        }
 
         if (segs.length && cov) {
-          setStage("Summarising what the video actually contains");
-          const summaryText = await summarise(segs, { title: fetched.title, duration: fetched.duration }, cov);
+          momentList = momentList.length ? momentList : detectTranscriptMoments(segs);
+          setSegments(segs);
+          setCoverage(cov);
+          setScenes(sceneList);
+          setMoments(momentList);
           setSummary(summaryText);
+          setEngine(usedEngine);
           setStage("Saving your analysis");
-          const saved = persistJob({
+          persistJob({
             title: fetched.title,
             sourceUrl,
             platform: fetched.platform,
@@ -243,12 +319,16 @@ export default function Intelligence() {
             author: fetched.author,
             duration: fetched.duration,
             coverage: cov,
-            scenes,
+            scenes: sceneList,
+            moments: momentList,
             summary: summaryText,
+            provider: providerLabel,
+            engine: usedEngine ?? "transcript",
           });
-          setJob(saved);
           toast.push(`Analysed ${cov.percent}% of the video.`, "success");
         } else {
+          setSegments([]);
+          setCoverage(null);
           setShowPaste(true);
           setStage("");
         }
@@ -259,7 +339,7 @@ export default function Intelligence() {
         setStage("");
       }
     },
-    [persistJob, settings.processorUrl, summarise, toast, ws.transcripts],
+    [persistJob, settings.cloudApiBase, settings.processorUrl, toast, ws.transcripts],
   );
 
   useEffect(() => {
@@ -267,6 +347,83 @@ export default function Intelligence() {
     if (initialUrl && !initialJob) void analyse(initialUrl);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const handleUpload = useCallback(
+    async (file: File) => {
+      setBusy(true);
+      setError("");
+      setChat([]);
+      setMoments([]);
+      setScenes([]);
+      try {
+        setStage("Decoding the audio in this browser");
+        const audio = await extractAudioFromFile(file);
+        if (audio.truncated) {
+          toast.push("Audio was trimmed to stay inside the free transcription size limit.", "error");
+        }
+
+        let frames: Awaited<ReturnType<typeof sampleVideoFrames>> | null = null;
+        try {
+          setStage("Sampling real frames for scene detection");
+          frames = await sampleVideoFrames(file, 12);
+        } catch {
+          toast.push("Frames could not be sampled in this browser — transcript still works.", "error");
+        }
+
+        setStage("Transcribing the audio");
+        const result = await transcribeMedia(audio.file);
+        const segs = result.segments;
+        if (!segs.length) throw new Error("The provider returned an empty transcript.");
+
+        const cov = transcriptionCoverage(
+          segs,
+          audio.duration,
+          `Browser audio extraction → ${result.provider}`,
+        );
+        const sceneList = frames ? detectSceneCuts(frames.frames) : [];
+        const momentList = detectTranscriptMoments(segs);
+        const title = file.name.replace(/\.[^.]+$/, "") || "Uploaded video";
+
+        setSegments(segs);
+        setCoverage(cov);
+        setScenes(sceneList);
+        setMoments(momentList);
+        setEngine("upload");
+        setMeta({
+          title,
+          platform: "other",
+          sourceUrl: "",
+          thumbnail: frames?.frames[0]?.dataUrl,
+          duration: audio.duration,
+        });
+        setSummary("");
+
+        persistJob({
+          title,
+          platform: "other",
+          thumbnail: frames?.frames[0]?.dataUrl,
+          duration: audio.duration,
+          coverage: cov,
+          scenes: sceneList,
+          moments: momentList,
+          provider: result.provider,
+          engine: "upload",
+        });
+        setEngineNote(
+          `Decoded locally: ${Math.round(audio.duration)}s of audio (${(audio.wavBytes / 1024 / 1024).toFixed(1)} MB WAV) and ${
+            frames?.frames.length ?? 0
+          } frames.`,
+        );
+        toast.push(`Transcribed ${(audio.duration / 60).toFixed(1)} min with ${result.provider}.`, "success");
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Upload processing failed.");
+      } finally {
+        setBusy(false);
+        setStage("");
+      }
+    },
+    [persistJob, toast],
+  );
 
   const usePastedTranscript = async () => {
     if (!meta) {
@@ -283,12 +440,21 @@ export default function Intelligence() {
       meta.duration,
       parsed.approximate ? "Pasted transcript (approximate timings)" : "Pasted transcript",
     );
+    const momentList = detectTranscriptMoments(parsed.segments);
     setSegments(parsed.segments);
     setCoverage(cov);
+    setMoments(momentList);
     setShowPaste(false);
-    const summaryText = await summarise(parsed.segments, { title: meta.title, duration: meta.duration }, cov);
+    setEngine("transcript");
+    const summaryText = await summariseVideo(
+      parsed.segments,
+      { title: meta.title, duration: meta.duration },
+      { cloudApiBase: settings.cloudApiBase },
+    )
+      .then((result) => result.summary)
+      .catch(() => "");
     setSummary(summaryText);
-    const saved = persistJob({
+    persistJob({
       title: meta.title,
       sourceUrl: meta.sourceUrl,
       platform: meta.platform,
@@ -296,9 +462,10 @@ export default function Intelligence() {
       author: meta.author,
       duration: meta.duration,
       coverage: cov,
+      moments: momentList,
       summary: summaryText,
+      engine: "transcript",
     });
-    setJob(saved);
     toast.push(`Transcript attached — ${cov.percent}% coverage.`, "success");
   };
 
@@ -309,15 +476,24 @@ export default function Intelligence() {
     setChat((prev) => [...prev, { role: "user", text: current }]);
     setAsking(true);
     try {
-      const reply = await chatWithVideo(current, {
-        title: meta?.title ?? job?.title ?? "Video",
-        platform: meta ? PLATFORM_LABEL[meta.platform] : undefined,
-        segments,
-        summary,
-        coverage: coverage ?? undefined,
-        cloudApiBase: settings.cloudApiBase,
-      });
-      setChat((prev) => [...prev, { role: "assistant", text: reply.answer, provider: reply.provider }]);
+      const videoUrl = job?.sourceUrl ? canonicalGeminiVideoUrl(job.sourceUrl) : undefined;
+      if (job?.engine === "gemini" && videoUrl && geminiConnection()) {
+        const reply = await askAboutVideoUrl({ url: job.sourceUrl, question: current });
+        setChat((prev) => [
+          ...prev,
+          { role: "assistant", text: reply.answer, provider: `Gemini video · ${reply.model}` },
+        ]);
+      } else {
+        const reply = await chatWithVideo(current, {
+          title: meta?.title ?? job?.title ?? "Video",
+          platform: meta ? PLATFORM_LABEL[meta.platform] : undefined,
+          segments,
+          summary,
+          coverage: coverage ?? undefined,
+          cloudApiBase: settings.cloudApiBase,
+        });
+        setChat((prev) => [...prev, { role: "assistant", text: reply.answer, provider: reply.provider }]);
+      }
     } catch (err) {
       setChat((prev) => [
         ...prev,
@@ -329,13 +505,20 @@ export default function Intelligence() {
   };
 
   const transcriptText = segments.map((s) => `[${formatTimestamp(s.start)}] ${s.text}`).join("\n");
+  const isYouTube = (meta?.sourceUrl ?? job?.sourceUrl ?? "").includes("youtu");
+  const momentsText = moments
+    .map(
+      (moment) =>
+        `[${formatTimestamp(moment.start)}-${formatTimestamp(moment.end)}] ${momentLabel(moment.kind)}\n"${moment.quote}"\n${moment.why}`,
+    )
+    .join("\n\n");
 
   return (
     <div className="mx-auto w-full max-w-[720px] space-y-3.5 lg:max-w-5xl">
       <PageHeader
         icon={<ScanEye size={18} />}
         title="Video Intelligence"
-        description="Paste a link, see how much of the video was actually processed, then talk to it. Coverage is real processing data — not a virality prediction."
+        description="Paste a link and the app picks the strongest free engine: Gemini watching the video, your own processor, or a browser upload. Coverage is real processing data — never a virality prediction."
         actions={
           job ? (
             <Button size="sm" variant="primary" onClick={() => navigate(`/package?job=${encodeURIComponent(job.id)}`)}>
@@ -347,7 +530,6 @@ export default function Intelligence() {
 
       <PasteVideoCard initialUrl={params.get("url") ?? ""} onAnalyse={(url) => void analyse(url)} />
 
-      {/* Processor status — honest about what the browser can and cannot do */}
       <Panel className="p-3">
         <div className="flex items-center justify-between gap-2">
           {processor === undefined && settings.processorUrl ? (
@@ -359,28 +541,62 @@ export default function Intelligence() {
               <CheckCircle2 size={11} /> Processor online
             </Badge>
           ) : (
+            <Badge tone="neutral">Optional processor: off</Badge>
+          )}
+          {geminiConnection() ? (
+            <Badge tone="success">
+              <Video size={11} /> Gemini video ready
+            </Badge>
+          ) : (
             <Badge tone="warn">
-              <AlertTriangle size={11} /> No processing service
+              <AlertTriangle size={11} /> No Gemini key
             </Badge>
           )}
           <Link
-            to="/settings"
-            className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[#2a4278] px-2 py-1 text-[10px] font-semibold text-[#9fc0ff]"
+            to="/providers"
+            className="ml-auto inline-flex shrink-0 items-center gap-1 rounded-lg border border-[#2a4278] px-2 py-1 text-[10px] font-semibold text-[#9fc0ff]"
           >
-            <Cpu size={11} /> {settings.processorUrl ? "Manage" : "Connect"}
+            <Cpu size={11} /> Setup
           </Link>
         </div>
         <p className="mt-2 text-[10.5px] leading-relaxed text-[#93a7cf]">
-          Cloudflare Workers cannot run yt-dlp, FFmpeg or Whisper.{" "}
-          {processor
-            ? `Downloads, captions, scenes and real coverage come from ${processor.engine}.`
-            : "Connect one in Settings, or attach a transcript to analyse speech-level coverage."}
+          <strong className="text-[#cfe0ff]">YouTube &amp; direct video links</strong> are read natively by Gemini — no
+          server and no download. <strong className="text-[#cfe0ff]">Uploads</strong> are decoded in your browser
+          (audio → Whisper, frames → scenes). TikTok/Instagram/Facebook/X need the optional processor, because those
+          platforms block direct extraction and Cloudflare Workers cannot run yt-dlp or FFmpeg.
         </p>
+        {engineNote && (
+          <p className="mt-2 rounded-lg border border-[#22386a] bg-[#081430]/70 p-2 text-[10px] leading-relaxed text-[#9db0d8]">
+            {engineNote}
+          </p>
+        )}
         {processorError && (
           <p className="mt-2 rounded-lg border border-amber-500/25 bg-amber-500/[0.08] p-2 text-[10.5px] leading-relaxed text-amber-200/90">
             {processorError}
           </p>
         )}
+        <div className="mt-2 flex flex-wrap gap-1.5">
+          <Button size="sm" variant="secondary" onClick={() => uploadRef.current?.click()} disabled={busy}>
+            <Upload size={13} /> Upload a video/audio file
+          </Button>
+          <Link
+            to="/settings"
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#2a4278] bg-white/[0.05] px-3 text-[11px] font-semibold text-[#c3d3f5]"
+          >
+            <Cpu size={12} /> Processing service
+          </Link>
+          <input
+            ref={uploadRef}
+            type="file"
+            accept="video/*,audio/*"
+            className="hidden"
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              if (file) void handleUpload(file);
+              event.target.value = "";
+            }}
+          />
+        </div>
       </Panel>
 
       {busy && (
@@ -388,14 +604,14 @@ export default function Intelligence() {
           <Loader2 size={16} className="animate-spin text-[#7fb0ff]" />
           <div>
             <p className="text-[12px] font-semibold text-white">{stage || "Working…"}</p>
-            <p className="text-[10px] text-[#8598bf]">This runs on your processor and can take a minute for long videos.</p>
+            <p className="text-[10px] text-[#8598bf]">
+              Long videos take longer. Nothing is marked complete until the provider actually returns content.
+            </p>
           </div>
         </Panel>
       )}
 
-      {error && (
-        <Panel className="border-rose-500/30 p-3 text-[11.5px] text-rose-200">{error}</Panel>
-      )}
+      {error && <Panel className="border-rose-500/30 p-3 text-[11.5px] text-rose-200">{error}</Panel>}
 
       {(meta || job) && (
         <Panel className="p-3.5">
@@ -415,22 +631,26 @@ export default function Intelligence() {
               )}
             </div>
             <div className="min-w-0 flex-1">
-              <h2 className="line-clamp-2 text-[14px] font-bold leading-snug text-white">
-                {meta?.title ?? job?.title}
-              </h2>
+              <h2 className="line-clamp-2 text-[14px] font-bold leading-snug text-white">{meta?.title ?? job?.title}</h2>
               <p className="mt-1 text-[10.5px] text-[#93a7cf]">
                 {PLATFORM_LABEL[(meta?.platform ?? job?.platform) as keyof typeof PLATFORM_LABEL] ?? "Video"}
                 {(meta?.duration ?? job?.duration) ? ` · ${formatDuration(meta?.duration ?? job?.duration)}` : ""}
-                {meta?.author ? ` · ${meta.author}` : ""}
+                {engine ? ` · ${engine} engine` : ""}
               </p>
-              <a
-                href={meta?.sourceUrl ?? job?.sourceUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="mt-1 inline-flex items-center gap-1 text-[10px] font-medium text-[#8fc4ff] hover:text-white"
-              >
-                <Globe size={11} /> Open original
-              </a>
+              {(meta?.sourceUrl ?? job?.sourceUrl) ? (
+                <a
+                  href={meta?.sourceUrl ?? job?.sourceUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="mt-1 inline-flex items-center gap-1 text-[10px] font-medium text-[#8fc4ff] hover:text-white"
+                >
+                  <Globe size={11} /> Open original
+                </a>
+              ) : (
+                <span className="mt-1 inline-flex items-center gap-1 text-[10px] text-[#7f90b9]">
+                  <Film size={11} /> Local upload
+                </span>
+              )}
             </div>
           </div>
 
@@ -438,8 +658,7 @@ export default function Intelligence() {
             <CoverageBar coverage={coverage} className="mt-3" />
           ) : (
             <p className="mt-3 rounded-lg border border-[#24396c] bg-[#081430]/70 p-2 text-[10.5px] leading-relaxed text-[#93a7cf]">
-              Coverage is unknown until a transcript is attached or the processing service returns one. The app will not
-              guess a percentage.
+              Coverage is unknown until a transcript exists. The app will not guess a percentage.
             </p>
           )}
 
@@ -461,9 +680,6 @@ export default function Intelligence() {
             )}
             <Button size="sm" variant="secondary" onClick={() => setShowPaste((value) => !value)}>
               <FileText size={13} /> {showPaste ? "Hide transcript input" : "Attach transcript"}
-            </Button>
-            <Button size="sm" variant="secondary" onClick={() => navigate("/transcription?upload=1")}>
-              <Upload size={13} /> Upload media
             </Button>
           </div>
 
@@ -487,8 +703,8 @@ export default function Intelligence() {
                       const saved = ws.transcripts.find((t) => t.id === event.target.value);
                       if (!saved) return;
                       setSegments(saved.segments);
-                      const cov = transcriptionCoverage(saved.segments, meta?.duration ?? saved.duration, "Saved transcript");
-                      setCoverage(cov);
+                      setCoverage(transcriptionCoverage(saved.segments, meta?.duration ?? saved.duration, "Saved transcript"));
+                      setMoments(detectTranscriptMoments(saved.segments));
                       setSavedTranscriptId(saved.id);
                       toast.push(`Using “${saved.title}”.`, "success");
                     }}
@@ -507,12 +723,13 @@ export default function Intelligence() {
                 <Button size="sm" variant="primary" onClick={() => void usePastedTranscript()} disabled={!pasted.trim()}>
                   Use this transcript
                 </Button>
-                <Link
-                  to="/transcription"
+                <button
+                  type="button"
+                  onClick={() => uploadRef.current?.click()}
                   className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#2a4278] bg-white/[0.05] px-3 text-[11px] font-semibold text-[#c3d3f5]"
                 >
-                  <FileAudio size={12} /> Transcribe a file instead
-                </Link>
+                  <FileAudio size={12} /> Upload media instead
+                </button>
               </div>
               <p className="text-[9.5px] leading-snug text-[#7f90b9]">
                 Plain text has no timestamps, so the app spreads it evenly across the video and labels the coverage as
@@ -523,12 +740,78 @@ export default function Intelligence() {
         </Panel>
       )}
 
+      {moments.length > 0 && (
+        <Panel className="p-3.5">
+          <SectionHeader
+            icon={<Sparkles size={15} />}
+            title="Viral moments & clip candidates"
+            subtitle="Transcript-derived findings are labelled; AI judgements are separate. No engagement numbers are invented."
+            right={<CopyButton text={momentsText} label="Copy all" />}
+          />
+          <ul className="mt-2 space-y-1.5">
+            {moments.map((moment) => (
+              <li key={moment.id} className="rounded-lg border border-[#1d2f58] bg-[#081430]/70 p-2">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-mono text-[9.5px] font-bold text-[#6f9bd8]">
+                        {formatTimestamp(moment.start)}–{formatTimestamp(moment.end)}
+                      </span>
+                      <Badge tone={moment.kind === "clip" ? "brand" : moment.source === "ai" ? "info" : "neutral"}>
+                        {momentLabel(moment.kind)}
+                      </Badge>
+                      <span className="text-[9px] uppercase tracking-wide text-[#6f82ab]">
+                        {moment.source === "transcript" ? "transcript" : "AI judgement"}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-[11.5px] leading-relaxed text-[#d6e2fb]">“{moment.quote}”</p>
+                    <p className="mt-0.5 text-[10px] leading-snug text-[#8598bf]">{moment.why}</p>
+                  </div>
+                  <div className="flex shrink-0 flex-col items-end gap-1">
+                    <span className="rounded bg-[#132a58] px-1.5 py-0.5 text-[9px] font-bold text-[#8fc4ff]">
+                      {moment.score}
+                    </span>
+                    {isYouTube && moment.source === "transcript" && (
+                      <a
+                        href={`${meta?.sourceUrl ?? job?.sourceUrl ?? ""}${(meta?.sourceUrl ?? job?.sourceUrl ?? "").includes("?") ? "&" : "?"}t=${Math.floor(moment.start)}s`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-[9px] font-semibold text-[#8fc4ff] hover:text-white"
+                      >
+                        Watch ↗
+                      </a>
+                    )}
+                    <CopyButton text={`${moment.quote}\n${moment.why}`} label="Copy" size="xs" />
+                  </div>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </Panel>
+      )}
+
+      {scenes.length > 0 && (
+        <Panel className="p-3.5">
+          <SectionHeader icon={<Clapperboard size={15} />} title="Scene analysis" subtitle={`${scenes.length} detected beats`} />
+          <ul className="mt-2 grid gap-1.5 sm:grid-cols-2">
+            {scenes.map((scene, index) => (
+              <li key={`${scene.start}-${index}`} className="rounded-lg border border-[#1d2f58] bg-[#081430]/70 p-2">
+                <span className="font-mono text-[9.5px] text-[#6f9bd8]">
+                  {formatTimestamp(scene.start)}–{formatTimestamp(scene.end)}
+                </span>
+                <p className="text-[11px] leading-relaxed text-[#d6e2fb]">{scene.label}</p>
+              </li>
+            ))}
+          </ul>
+        </Panel>
+      )}
+
       {segments.length > 0 && (
         <Panel className="p-3.5">
           <SectionHeader
             icon={<FileText size={15} />}
             title="Timestamped transcript"
-            subtitle={`${segments.length} segments · ${formatDuration(segments[segments.length - 1]?.end)} of speech spans`}
+            subtitle={`${segments.length} segments`}
             right={<CopyButton text={transcriptText} label="Copy transcript" />}
           />
           <div className="mt-2 max-h-72 space-y-1.5 overflow-y-auto pr-1">
@@ -546,14 +829,18 @@ export default function Intelligence() {
         <SectionHeader
           icon={<MessageSquare size={15} />}
           title="Chat with this video"
-          subtitle="Answers cite transcript timestamps and say when the analysed portion does not cover the question."
+          subtitle={
+            job?.engine === "gemini" && canonicalGeminiVideoUrl(job.sourceUrl)
+              ? "Gemini answers from the video itself (sound + visuals) and cites timestamps."
+              : "Answers cite transcript timestamps and admit when the analysed portion does not cover the question."
+          }
         />
         {!segments.length ? (
           <div className="mt-2">
             <EmptyState
               icon={<MessageSquare size={18} />}
               title="No transcript yet"
-              description="Connect the processing service or attach a transcript — chat needs real speech to answer from."
+              description="Analyse a link with Gemini, connect a processor, or upload a file — chat needs real speech to answer from."
             />
           </div>
         ) : (
@@ -582,7 +869,7 @@ export default function Intelligence() {
               ))}
               {asking && (
                 <p className="flex items-center gap-1.5 text-[11px] text-[#8fb4ff]">
-                  <Loader2 size={12} className="animate-spin" /> Reading the transcript…
+                  <Loader2 size={12} className="animate-spin" /> Reading the video…
                 </p>
               )}
             </div>
@@ -610,4 +897,21 @@ export default function Intelligence() {
       </Panel>
     </div>
   );
+}
+
+/** Translate processor scene boundaries into article-style moments. */
+function motionMoments(scenes: SceneDetection[], target: ViralMoment[]) {
+  scenes.slice(0, 6).forEach((scene, index) => {
+    if (target.some((moment) => Math.abs(moment.start - scene.start) < 6)) return;
+    target.push({
+      id: uid("mom"),
+      start: scene.start,
+      end: scene.end,
+      kind: "statement",
+      quote: scene.label,
+      why: "Detected scene change from the processing service.",
+      source: "ai",
+      score: 50 + Math.max(0, 10 - index),
+    });
+  });
 }

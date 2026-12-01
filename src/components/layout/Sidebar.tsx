@@ -50,9 +50,9 @@ export function SidebarNav({ onNavigate, onClose }: { onNavigate?: () => void; o
         <div className="rounded-xl border border-brand-500/30 bg-[linear-gradient(160deg,rgba(88,28,135,0.55),rgba(12,7,25,0.9))] p-3">
           <div className="flex items-center gap-2">
             <Crown size={14} className="text-amber-300" />
-            <p className="text-[12px] font-semibold text-white">Free Forever</p>
+            <p className="text-[12px] font-semibold text-white">Free-tier first</p>
           </div>
-          <p className="mt-1 text-[10.5px] leading-snug text-[#b9b0dc]">No subscription required. Bring your own free API keys.</p>
+          <p className="mt-1 text-[10.5px] leading-snug text-[#b9b0dc]">No subscription. Bring your own free API keys — provider quotas apply.</p>
           <NavLink
             to="/providers"
             onClick={onNavigate}

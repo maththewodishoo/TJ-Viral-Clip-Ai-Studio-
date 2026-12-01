@@ -292,7 +292,7 @@ export default function Settings() {
               <p className="pt-1 text-[9.5px] leading-relaxed text-[#7c749f]">{APP_INFO.disclaimer}</p>
             </div>
             <div className="mt-2 flex flex-wrap gap-1.5">
-              <Badge tone="success">Free Forever</Badge>
+              <Badge tone="success">Free-tier first</Badge>
               <Badge tone="neutral">No subscription</Badge>
               <Badge tone="info">Open source credits</Badge>
             </div>

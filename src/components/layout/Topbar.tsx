@@ -183,7 +183,7 @@ export function Topbar({ onMenu }: { onMenu: () => void }) {
               <div className="absolute right-0 top-11 w-56 rounded-xl border border-[#2a1e4d] bg-[#0b0619] p-1.5 shadow-2xl">
                 <div className="px-2.5 py-2">
                   <p className="text-[13px] font-semibold text-white">TJ Creator</p>
-                  <p className="text-[10.5px] text-[#8e86b1]">Local workspace · Free Forever</p>
+                  <p className="text-[10.5px] text-[#8e86b1]">Local workspace · Free-tier first</p>
                 </div>
                 <div className="my-1 h-px bg-white/10" />
                 <Link to="/providers" onClick={() => setProfileOpen(false)} className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-[12.5px] text-[#c9c3e6] hover:bg-white/[0.06]">

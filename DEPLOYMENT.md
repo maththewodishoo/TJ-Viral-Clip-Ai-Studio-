@@ -187,3 +187,19 @@ The processor must allow your app origin in `ALLOWED_ORIGIN` (CORS).
 - `/api/health` shows `videoProcessing: true` once `PROCESSOR_URL` is set.
 - Video Intelligence returns a coverage percentage that matches the transcript it shows.
 - `/manifest.webmanifest` and `/sw.js` load, and the installed PWA opens offline.
+
+## Freebuff Sites deployment (no Cloudflare account needed)
+
+The SPA + Worker bundle can be published to Freebuff Sites, which serves the static assets and runs
+the Worker that owns `/api/*`:
+
+```bash
+bun run build
+bunx wrangler deploy --dry-run --outdir .sites-worker --config .sites-wrangler.jsonc
+mkdir -p worker-build && cp .sites-worker/index.js worker-build/index.js
+# sites.manifest.json points at ./worker-build/index.js and ./dist
+```
+
+Then deploy `sites.manifest.json` with the Sites tooling (preview first, publish after checking the
+preview URL). `wrangler.jsonc` remains the config for deploying to your own Cloudflare account with
+D1/R2/KV bindings.
